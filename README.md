@@ -29,13 +29,22 @@ Both folders must exist and contain at least one valid image. Any image format P
 
 ## Usage
 
-Train (70/15/15 train/val/test split; keeps the best-validation-loss checkpoint):
+Train (about 70/15/15 train/val/test split; keeps the best-validation-loss checkpoint):
 
 ```bash
-python -m brain_tumor.train --data_dir data --out checkpoints/best.pt --epochs 5 --batch_size 32 --lr 1e-4 --seed 42
+python -m brain_tumor.train --data_dir data --out checkpoints/best.pt
 ```
 
-Writes the checkpoint to `--out`. It also stores the split, including the test set, so evaluation uses the same held-out images.
+Defaults: up to `--epochs 30`, `--batch_size 16`, `--lr 1e-4`, `--weight_decay 1e-4` (AdamW), `--max_grad_norm 1.0` (gradient clipping), `--patience 5` (early stopping), `--seed 42`. The learning rate is halved when validation loss has not improved for 2 epochs (ReduceLROnPlateau). Training stops early after 5 epochs without validation-loss improvement.
+
+Training augmentation is deliberately mild: rotation up to ±10°, shift up to 5%, zoom 0.95–1.05, left-right flip, and ±10% brightness/contrast. Nothing crops, warps or flips vertically.
+
+Writes, next to `--out`:
+- the checkpoint, holding the best weights, the exact split (train, val and test file lists), the seed and the training settings;
+- `best_history.json`, with train/val loss, accuracy and learning rate for each epoch;
+- `best_curves.png`, the loss and accuracy curves.
+
+The test split is only stored, never loaded during training. Weight updates use the train split; checkpoint selection, learning-rate scheduling and early stopping use only the validation split.
 
 Evaluate on the checkpoint's held-out test split:
 
@@ -66,6 +75,7 @@ The confusion matrix has true classes as rows and predicted classes as columns, 
 - **Tumor recall** = TP / (TP + FN): the share of real tumors found. This matters most, because a missed tumor is the costly error.
 - **Tumor precision** = TP / (TP + FP): of the slices flagged as tumor, how many really are. Raising recall usually costs precision (more false alarms), so read the two together.
 - **Accuracy** can mislead when classes are imbalanced: predicting "no tumor" for everything scores high accuracy with zero recall. Training uses class-weighted loss computed from the train split only, but always check recall.
+- **Small test sets are noisy.** With about 250 images the test split holds roughly 38, so one image moves accuracy by about 2.6 points. Don't compare runs on test scores, and don't change settings to raise them: tune on the validation curves, then evaluate on test once.
 
 ## Duplicate-aware split
 

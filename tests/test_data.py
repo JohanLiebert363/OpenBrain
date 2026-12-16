@@ -219,3 +219,47 @@ def test_scan_dataset_finds_nested_images(tmp_path):
 def test_transforms_are_picklable():
     import pickle
     pickle.dumps(build_transforms(train=True))
+
+
+def _train_steps():
+    return build_transforms(train=True).transforms
+
+
+def test_train_augmentation_is_conservative():
+    from torchvision import transforms as T
+    steps = _train_steps()
+    kinds = {type(s) for s in steps}
+    # nothing that can crop away a lesion, flip vertically or distort anatomy
+    for banned in (T.RandomResizedCrop, T.RandomCrop, T.RandomVerticalFlip,
+                   T.ElasticTransform, T.RandomPerspective, T.RandomErasing):
+        assert banned not in kinds
+    affine = next(s for s in steps if isinstance(s, T.RandomAffine))
+    assert max(abs(d) for d in affine.degrees) <= 10
+    assert max(affine.translate) <= 0.05
+    assert affine.scale[0] >= 0.9 and affine.scale[1] <= 1.1
+    jitter = next(s for s in steps if isinstance(s, T.ColorJitter))
+    assert jitter.brightness[1] <= 1.15 and jitter.contrast[1] <= 1.15
+    assert jitter.saturation is None and jitter.hue is None
+
+
+def test_train_augmentation_keeps_shape_and_grayscale_channels(tmp_path):
+    import torch
+    p = tmp_path / "x.png"
+    make_image(3).save(p)
+    ds = MRIDataset([(str(p), 1)], build_transforms(train=True))
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+    for _ in range(5):
+        x, _ = ds[0]
+        assert x.shape == (3, 224, 224)
+        raw = x * std + mean
+        assert torch.allclose(raw[0], raw[1], atol=1e-5)
+        assert torch.allclose(raw[1], raw[2], atol=1e-5)
+
+
+def test_eval_transform_is_deterministic(tmp_path):
+    import torch
+    p = tmp_path / "x.png"
+    make_image(4).save(p)
+    ds = MRIDataset([(str(p), 0)], build_transforms(train=False))
+    assert torch.equal(ds[0][0], ds[0][0])

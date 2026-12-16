@@ -40,12 +40,22 @@ def _to_rgb(im):
 
 
 def build_transforms(train):
+    """Preprocessing; with train=True adds conservative MRI augmentation.
+
+    Augmentation stays within what a real scan can plausibly vary by: a
+    small tilt/shift/zoom of the head, a left-right flip (brains are roughly
+    symmetric; the label does not depend on side) and a mild brightness /
+    contrast change between scanners. Nothing crops, warps or flips
+    vertically, so a lesion is never cut off or anatomy distorted.
+    """
     steps = [transforms.Lambda(_to_rgb)]
     steps.append(transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)))
     if train:
         steps += [
-            transforms.RandomRotation(10),
+            transforms.RandomAffine(degrees=10, translate=(0.05, 0.05),
+                                    scale=(0.95, 1.05)),
             transforms.RandomHorizontalFlip(),
+            transforms.ColorJitter(brightness=0.1, contrast=0.1),
         ]
     steps += [
         transforms.ToTensor(),
