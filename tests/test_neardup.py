@@ -79,3 +79,25 @@ def test_flat_images_are_never_near_duplicates(tmp_path):
         Image.new("L", (32, 32), 20 * i).save(p)
         items.append((str(p), 0))
     assert len(near_duplicate_groups(items)) == 6
+
+
+def _block_image(direction, seed=0):
+    """Same coarse 8x8 block layout, different structure inside each block."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    blocks = np.where(rng.random((8, 8)) < 0.5, 60.0, 190.0)
+    img = np.kron(blocks, np.ones((16, 16)))
+    ramp = np.linspace(-40, 40, 16)
+    tile = np.tile(ramp, (16, 1)) if direction == "h" else np.tile(ramp[:, None], (1, 16))
+    img = img + np.tile(tile, (8, 8))
+    return Image.fromarray(np.clip(img, 0, 255).astype("uint8"), "L")
+
+
+def test_images_sharing_only_a_coarse_average_hash_are_not_grouped(tmp_path):
+    from brain_tumor.data import average_hash
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    _block_image("h").save(a)
+    _block_image("v").save(b)
+    assert average_hash(str(a)) == average_hash(str(b))  # precondition
+    groups = near_duplicate_groups([(str(a), 0), (str(b), 1)])
+    assert len(groups) == 2

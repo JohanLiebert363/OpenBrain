@@ -85,8 +85,9 @@ The confusion matrix has true classes as rows and predicted classes as columns, 
 
 MRI datasets often hold several copies of the same slice, re-saved, resized or re-brightened. If copies land in both train and test, the test score is inflated because the model has effectively seen the test image. Two images count as duplicates if any of these holds:
 - their 16x16 difference hashes differ in at most 16 of 256 bits;
-- their 64x64 grayscale versions have a pixel correlation of at least 0.95;
-- their 8x8 average hashes are identical.
+- their 64x64 grayscale versions have a pixel correlation of at least 0.95.
+
+An exact copy has hash distance 0. The earlier rule "identical 8x8 average hash" was dropped: on this dataset it matched 33 pairs of clearly different images (12 of them one tumor and one no-tumor), which merged unrelated images and distorted the stratified split.
 
 Duplicates are linked transitively into groups, and each group stays in one split, stratified by class. After splitting, training audits every pair across splits and refuses to continue if any duplicate crosses; the checkpoint records the result.
 

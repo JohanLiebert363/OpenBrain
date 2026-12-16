@@ -166,7 +166,7 @@ NEAR_DUP_CORR = 0.95      # min pixel correlation of 64x64 standardised images
 
 
 def _fingerprint(path):
-    """(aHash or None, 256-bit dHash, standardised 64x64 vector) or Nones if flat."""
+    """(aHash, 256-bit dHash, standardised 64x64 vector), or Nones if flat."""
     img = load_grayscale(path)
     a = average_hash(path)
     if a is None:
@@ -187,7 +187,6 @@ def _near_duplicate_pairs(fps, hash_bits, corr):
         return pairs
     H = np.stack([fps[i][1] for i in idx]).astype(np.int16)
     V = np.stack([fps[i][2] for i in idx]).astype(np.float32)
-    A = [fps[i][0] for i in idx]
     n, chunk = len(idx), 256
     for start in range(0, n, chunk):
         stop = min(n, start + chunk)
@@ -198,12 +197,6 @@ def _near_duplicate_pairs(fps, hash_bits, corr):
             i, j = start + r, c
             if i < j:
                 pairs.append((idx[i], idx[j]))
-    first_with_hash = {}  # identical aHash (original exact rule)
-    for k, a in enumerate(A):
-        if a in first_with_hash:
-            pairs.append((idx[first_with_hash[a]], idx[k]))
-        else:
-            first_with_hash[a] = k
     return pairs
 
 
@@ -212,9 +205,11 @@ def near_duplicate_groups(items, hash_bits=NEAR_DUP_HASH_BITS, corr=NEAR_DUP_COR
 
     Two images are near duplicates if their 16x16 difference hashes differ in
     at most `hash_bits` of 256 bits, or the Pearson correlation of their
-    64x64 grayscale versions is at least `corr`, or their 8x8 average hashes
-    are identical. Grouping is transitive (union-find). Flat images are never
-    grouped. Returns a list of groups (lists of items) in input order.
+    64x64 grayscale versions is at least `corr`. Exact copies have distance 0.
+    (Identical 8x8 average hashes are NOT used: on real MRI data that coarse
+    hash matched clearly different images, including across labels.)
+    Grouping is transitive (union-find). Flat images are never grouped.
+    Returns a list of groups (lists of items) in input order.
     """
     items = list(items)
     fps = [_fingerprint(p) for p, _ in items]
