@@ -7,3 +7,4 @@ __pycache__/
 *.pth
 data/
 outputs/
+experiments/
