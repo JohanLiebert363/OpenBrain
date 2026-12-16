@@ -1,4 +1,7 @@
 """ResNet-18 classifier: class 0 = no_tumor, class 1 = tumor."""
+import os
+
+import torch
 from torch import nn
 from torchvision import models
 
@@ -13,3 +16,15 @@ def build_model(pretrained: bool = True) -> nn.Module:
     model = models.resnet18(weights=weights)
     model.fc = nn.Linear(model.fc.in_features, 2)
     return model
+
+
+def load_checkpoint(path, device="cpu") -> dict:
+    """Safely load a training checkpoint (tensors/lists/str/int only)."""
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"checkpoint not found: {path}")
+    ckpt = torch.load(path, map_location=device, weights_only=True)
+    missing = [k for k in ("model_state", "test_items")
+               if not isinstance(ckpt, dict) or k not in ckpt]
+    if missing:
+        raise ValueError(f"checkpoint {path} is missing key(s): {', '.join(missing)}")
+    return ckpt

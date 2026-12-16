@@ -1,8 +1,10 @@
 import os
 
 import pytest
+import torch
 
 from brain_tumor.evaluate import compute_metrics, evaluate
+from brain_tumor.model import load_checkpoint
 from brain_tumor.train import train
 from tests.conftest import make_image
 
@@ -57,3 +59,15 @@ def test_evaluate_missing_files_gives_clear_error(tmp_path):
     train(str(root), str(ckpt), epochs=1, batch_size=4, pretrained=False, device="cpu")
     with pytest.raises(FileNotFoundError, match="missing"):
         evaluate(str(ckpt), str(tmp_path / "elsewhere"), device="cpu")
+
+
+def test_load_checkpoint_missing_path_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_checkpoint(str(tmp_path / "nope.pt"))
+
+
+def test_load_checkpoint_missing_key_raises(tmp_path):
+    p = tmp_path / "bad.pt"
+    torch.save({"test_items": []}, p)
+    with pytest.raises(ValueError, match="model_state"):
+        load_checkpoint(str(p))

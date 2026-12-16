@@ -16,7 +16,7 @@ from sklearn.metrics import (  # noqa: E402
 from torch.utils.data import DataLoader  # noqa: E402
 
 from brain_tumor.data import MRIDataset, build_transforms  # noqa: E402
-from brain_tumor.model import build_model  # noqa: E402
+from brain_tumor.model import build_model, load_checkpoint  # noqa: E402
 
 
 def compute_metrics(y_true, y_pred):
@@ -52,7 +52,7 @@ def _save_confusion_matrix(cm, class_names, path):
 
 def evaluate(checkpoint_path, data_dir, device=None):
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    ckpt = load_checkpoint(checkpoint_path, device)
     class_names = ckpt.get("class_names", ["no_tumor", "tumor"])
 
     items = [(os.path.join(data_dir, rel), int(label))
