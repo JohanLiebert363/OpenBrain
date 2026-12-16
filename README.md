@@ -54,6 +54,7 @@ python -m brain_tumor.gradcam --image data/tumor/example.png --checkpoint checkp
 Writes the image with the tumor-class heatmap overlaid, titled with the predicted class and tumor probability. The heatmap shows where the model looked, not proof that it looked at the right thing.
 
 ## Reading the metrics
+<img width="400" height="400" alt="image" src="https://github.com/user-attachments/assets/438c086e-06b6-49fa-ae11-82700604df19" />
 
 The confusion matrix has true classes as rows and predicted classes as columns, ordered `no_tumor`, `tumor`:
 
