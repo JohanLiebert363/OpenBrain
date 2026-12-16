@@ -35,8 +35,12 @@ def load_grayscale(path):
         return img.convert("L")
 
 
+def _to_rgb(im):
+    return im.convert("RGB")
+
+
 def build_transforms(train):
-    steps = [transforms.Lambda(lambda im: im.convert("RGB"))]
+    steps = [transforms.Lambda(_to_rgb)]
     steps.append(transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)))
     if train:
         steps += [
@@ -51,7 +55,8 @@ def build_transforms(train):
 
 
 def scan_dataset(root):
-    """Return [(path, label)] for root/{no_tumor,tumor}; skip unreadable files."""
+    """Return [(path, label)] for root/{no_tumor,tumor} (searched recursively);
+    skip hidden and unreadable files."""
     if not os.path.isdir(root):
         raise ValueError(f"Dataset root does not exist or is not a directory: {root}")
     items = []
@@ -60,17 +65,19 @@ def scan_dataset(root):
         if not os.path.isdir(class_dir):
             raise ValueError(f"Missing class folder: {class_dir}")
         found = 0
-        for name in sorted(os.listdir(class_dir)):
-            path = os.path.join(class_dir, name)
-            if name.startswith(".") or not os.path.isfile(path):
-                continue
-            try:
-                load_grayscale(path)
-            except Exception as exc:  # corrupt or not an image
-                warnings.warn(f"Skipping unreadable image {path}: {exc}")
-                continue
-            items.append((path, label))
-            found += 1
+        for dirpath, dirs, files in os.walk(class_dir):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                path = os.path.join(dirpath, name)
+                try:
+                    load_grayscale(path)
+                except Exception as exc:  # corrupt or not an image
+                    warnings.warn(f"Skipping unreadable image {path}: {exc}")
+                    continue
+                items.append((path, label))
+                found += 1
         if found == 0:
             raise ValueError(f"No valid images found in class folder: {class_dir}")
     return items

@@ -23,6 +23,8 @@ data/
   no_tumor/    # slices without a tumor (class 0)
 ```
 
+Images may sit directly in each class folder or in subfolders of it (for example one folder per patient); class folders are searched recursively and hidden files/folders are ignored.
+
 Both folders must exist and contain at least one valid image. Any image format Pillow can read works (RGB, RGBA, grayscale, 16-bit; any size). Images are converted to grayscale, resized to 224x224 and replicated to 3 channels. Non-image or corrupt files are skipped with a warning.
 
 ## Usage

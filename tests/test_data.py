@@ -196,3 +196,26 @@ def test_flat_images_are_not_grouped_together(tmp_path):
     for train, val, test in splits:
         assert len(val) >= 2 and len(test) >= 2 and len(train) >= 2
         assert max(len(train), len(val), len(test)) < 12
+
+
+def test_scan_dataset_finds_nested_images(tmp_path):
+    from tests.conftest import make_image
+    n = 0
+    for cls, label in (("tumor", 1), ("no_tumor", 0)):
+        d = tmp_path / cls
+        (d / "patient01").mkdir(parents=True)
+        (d / ".hidden").mkdir()
+        make_image(n).save(d / "top.png")
+        make_image(n + 1).save(d / "patient01" / "a.png")
+        make_image(n + 2).save(d / ".hidden" / "skip.png")
+        n += 10
+    items = scan_dataset(str(tmp_path))
+    assert len(items) == 4
+    for path, label in items:
+        assert ("tumor" in path.replace("no_tumor", "")) == (label == 1)
+    assert sum(1 for p, _ in items if "patient01" in p) == 2
+
+
+def test_transforms_are_picklable():
+    import pickle
+    pickle.dumps(build_transforms(train=True))
