@@ -109,6 +109,49 @@ python -m brain_tumor.experiments --data_dir data --out_dir experiments --seeds 
 
 This trains each configuration (`baseline_full`, `staged`, `pad_resize`, `conservative_aug`, `combined`) with every seed on one fixed split (`--split_seed 42`). It writes `experiments/summary.json` with validation loss, accuracy, tumor recall and missed tumors (mean ± std) and selects the configuration with the lowest mean validation loss. Only with `--evaluate_test` are the selected configuration and the baseline then evaluated on the test split. The test results are reported, never used to choose.
 
+## Results — v0.1
+
+> These results come from a small public dataset and are not clinical evidence. The disclaimer at the top applies.
+
+**Setup**
+- Dataset: 253 brain MRI images (155 tumor, 98 no tumor) from the public Kaggle "Brain MRI Images for Brain Tumor Detection" set.
+- Split: duplicate-aware and stratified (`--split_seed 42`): 174 train, 39 validation, 40 test (23 tumor, 17 no tumor). No exact or near-duplicate pair crosses splits.
+- Model: pretrained ResNet-18.
+- Each configuration was trained with seeds 0, 1 and 2 using `python -m brain_tumor.experiments`.
+- The configuration was selected by **mean validation loss only**, recorded before the test set was evaluated.
+
+**Validation (mean ± std over 3 seeds)**
+
+| Configuration | Val loss | Val accuracy | Val tumor recall | Missed tumors |
+|---|---|---|---|---|
+| **baseline_full** (full fine-tuning, stretch, current augmentation), selected | **0.242 ± 0.038** | 0.897 ± 0.026 | 0.931 ± 0.064 | 1.67 ± 1.53 |
+| pad_resize (aspect-preserving resize) | 0.267 ± 0.040 | 0.906 ± 0.015 | 0.931 ± 0.024 | 1.67 ± 0.58 |
+| conservative_aug (rotation ±5°, flip only) | 0.368 ± 0.028 | 0.855 ± 0.030 | 0.986 ± 0.024 | 0.33 ± 0.58 |
+| combined (staged + pad + conservative) | 0.374 ± 0.045 | 0.838 ± 0.039 | 0.889 ± 0.048 | 2.67 ± 1.15 |
+| staged (frozen backbone → layer4 fine-tuning) | 0.402 ± 0.057 | 0.838 ± 0.053 | 0.889 ± 0.064 | 2.67 ± 1.53 |
+
+**Held-out test, selected configuration (40 images)**
+
+| Seed | Accuracy | Tumor recall | Tumor precision | Missed tumors | False alarms |
+|---|---|---|---|---|---|
+| 0 | 87.5% | 82.6% | 95.0% | 4 of 23 | 1 of 17 |
+| 1 | 90.0% | 87.0% | 95.2% | 3 of 23 | 1 of 17 |
+| 2 | 95.0% | 95.7% | 95.7% | 1 of 23 | 1 of 17 |
+| **Mean ± std** | **90.8% ± 3.8%** | **88.4% ± 6.6%** | **95.3% ± 0.3%** | **2.7** | **1** |
+
+**Takeaways**
+- Full fine-tuning beat staged transfer learning (validation loss 0.24 vs 0.40, and more missed tumors with staged). Training only `layer4` and the head did not adapt ImageNet features to MRI as well.
+- Aspect-preserving padding made no measurable difference compared with stretching.
+- The milder augmentation gave the best validation tumor recall (0.33 missed tumors on average) but a higher validation loss. It is a recall/accuracy trade-off and was not selected under the pre-declared validation-loss rule.
+- The best single seed reached 95% test accuracy, but the mean over seeds is about 91% ± 4%. With 40 test images, one image moves accuracy by 2.5 points.
+- Earlier figures (92.3% and 87.2%) came from a split where 2–3 test images had a near-copy in the training set, so they are not comparable with these.
+
+Reproduce with:
+
+```bash
+python -m brain_tumor.experiments --data_dir data --out_dir experiments/run1 --seeds 0 1 2 --evaluate_test
+```
+
 ## Tests
 
 ```bash
