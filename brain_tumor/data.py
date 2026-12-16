@@ -77,32 +77,79 @@ def scan_dataset(root):
 
 
 def average_hash(path):
-    """8x8 average hash as a 64-bit tuple of 0/1."""
+    """8x8 average hash as a 64-bit tuple of 0/1, or None for a flat image.
+
+    A constant image carries no structure (every flat image would hash alike),
+    so it returns None and the caller treats it as its own group.
+    """
     img = load_grayscale(path).resize((8, 8), Image.BILINEAR)
     arr = np.asarray(img, dtype=np.float64)
+    if arr.min() == arr.max():
+        return None
     return tuple((arr > arr.mean()).astype(np.uint8).ravel().tolist())
 
 
+def _assign_groups(groups, val_frac, test_frac, rng):
+    """Assign whole groups of one class to (train, val, test)."""
+    groups = list(groups)
+    rng.shuffle(groups)
+    n = sum(len(g) for g in groups)
+    targets = {"test": test_frac * n, "val": val_frac * n}
+    out = {"train": [], "val": [], "test": []}
+    # guarantee each nonzero-fraction split one group when enough groups exist
+    forced = [k for k in ("test", "val") if targets[k] > 0]
+    queue = list(groups)
+    if len(groups) >= len(forced) + 1:
+        for k in forced:
+            out[k].extend(queue.pop(0))
+    for g in queue:
+        for k in ("test", "val"):
+            if len(out[k]) < targets[k] and len(out[k]) + len(g) / 2 <= targets[k]:
+                out[k].extend(g)
+                break
+        else:
+            out["train"].extend(g)
+    return out
+
+
 def split_dataset(items, val_frac, test_frac, seed):
-    """Split into (train, val, test), keeping equal-hash images together."""
+    """Split into (train, val, test), keeping equal-hash images together.
+
+    Stratified at group level (groups are binned by majority label), so each
+    class is split by the given fractions. Deterministic for a given seed.
+    """
+    if val_frac < 0 or test_frac < 0 or val_frac + test_frac >= 1:
+        raise ValueError(
+            f"Invalid fractions: val_frac={val_frac}, test_frac={test_frac}; "
+            "need val_frac >= 0, test_frac >= 0 and val_frac + test_frac < 1"
+        )
     groups = {}
     for item in items:
-        groups.setdefault(average_hash(item[0]), []).append(item)
-    group_list = list(groups.values())
-    random.Random(seed).shuffle(group_list)
+        h = average_hash(item[0])
+        groups.setdefault(h if h is not None else ("flat", item[0]), []).append(item)
 
-    n = len(items)
-    test_target = test_frac * n
-    val_target = val_frac * n
+    by_label = {0: [], 1: []}
+    for g in groups.values():
+        ones = sum(1 for _, l in g if l == 1)
+        by_label[1 if ones * 2 >= len(g) else 0].append(g)
+
+    rng = random.Random(seed)
     train, val, test = [], [], []
-    for g in group_list:
-        # fill test first, then val, then train
-        if len(test) < test_target and len(test) + len(g) / 2 <= test_target:
-            test.extend(g)
-        elif len(val) < val_target and len(val) + len(g) / 2 <= val_target:
-            val.extend(g)
-        else:
-            train.extend(g)
+    for label in (0, 1):
+        out = _assign_groups(by_label[label], val_frac, test_frac, rng)
+        train += out["train"]
+        val += out["val"]
+        test += out["test"]
+
+    for name, part in (("train", train), ("val", val), ("test", test)):
+        if not part and (name == "train" or (val_frac if name == "val" else test_frac) > 0):
+            raise ValueError(
+                f"{name} split is empty (train={len(train)}, val={len(val)}, "
+                f"test={len(test)}); dataset too small for these fractions"
+            )
+    for name, part in (("train", train), ("val", val), ("test", test)):
+        if part and len({l for _, l in part}) < 2:
+            warnings.warn(f"{name} split lacks one of the two classes (n={len(part)})")
     return train, val, test
 
 

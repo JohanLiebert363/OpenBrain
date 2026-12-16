@@ -147,3 +147,52 @@ def test_class_weights_use_only_given_items():
 def test_class_weights_missing_class_is_finite():
     w = class_weights([("a", 0)] * 4)
     assert torch.isfinite(w).all()
+
+
+def _write(tmp_path, n, label, base):
+    items = []
+    for i in range(n):
+        p = tmp_path / f"l{label}_{i}.png"
+        make_image(base + i).save(p)
+        items.append((str(p), label))
+    return items
+
+
+def test_split_imbalanced_has_both_classes_in_val_and_test(tmp_path):
+    items = _write(tmp_path, 20, 0, 0) + _write(tmp_path, 4, 1, 500)
+    for seed in range(5):
+        train, val, test = split_dataset(items, 0.2, 0.2, seed)
+        for part in (train, val, test):
+            assert {l for _, l in part} == {0, 1}
+        assert len(train) + len(val) + len(test) == 24
+
+
+@pytest.mark.parametrize("v,t", [(-0.1, 0.2), (0.2, -0.1), (0.5, 0.5), (0.7, 0.4)])
+def test_split_invalid_fractions_raise(tmp_path, v, t):
+    items = _write(tmp_path, 4, 0, 0) + _write(tmp_path, 4, 1, 50)
+    with pytest.raises(ValueError, match="fractions"):
+        split_dataset(items, v, t, 0)
+
+
+def test_split_empty_split_raises(tmp_path):
+    items = _write(tmp_path, 1, 0, 0)
+    with pytest.raises(ValueError, match="empty"):
+        split_dataset(items, 0.2, 0.2, 0)
+
+
+def test_split_warns_when_class_missing_from_split(tmp_path):
+    items = _write(tmp_path, 10, 0, 0) + _write(tmp_path, 1, 1, 500)
+    with pytest.warns(UserWarning, match="lacks one of the two classes"):
+        split_dataset(items, 0.2, 0.2, 0)
+
+
+def test_flat_images_are_not_grouped_together(tmp_path):
+    items = []
+    for i in range(12):
+        p = tmp_path / f"flat{i}.png"
+        Image.new("L", (32, 32), 10 * i).save(p)
+        items.append((str(p), i % 2))
+    splits = [split_dataset(items, 0.25, 0.25, s) for s in range(4)]
+    for train, val, test in splits:
+        assert len(val) >= 2 and len(test) >= 2 and len(train) >= 2
+        assert max(len(train), len(val), len(test)) < 12
