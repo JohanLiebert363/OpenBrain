@@ -45,3 +45,27 @@ def test_same_seed_gives_same_split(tmp_path):
     assert a["test_items"] == b["test_items"]
     assert a["val_items"] == b["val_items"]
     assert a["train_items"] == b["train_items"]
+
+
+def test_train_rejects_zero_epochs(tmp_path):
+    import pytest
+    root = _make_root(tmp_path)
+    with pytest.raises(ValueError, match="epochs"):
+        train(str(root), str(tmp_path / "o.pt"), epochs=0, pretrained=False, device="cpu")
+
+
+def test_train_with_nested_images_stores_relative_subfolder_paths(tmp_path):
+    root = _make_root(tmp_path)
+    for cls in ("tumor", "no_tumor"):
+        sub = root / cls / "patient01"
+        sub.mkdir()
+        for f in sorted((root / cls).glob("img*.png"))[:6]:
+            f.rename(sub / f.name)
+    out = tmp_path / "best.pt"
+    _run(root, out)
+    ckpt = torch.load(out, weights_only=False)
+    rels = [r for r, _ in ckpt["train_items"] + ckpt["val_items"] + ckpt["test_items"]]
+    assert len(rels) == 24
+    assert any("/patient01/" in r for r in rels)
+    from brain_tumor.evaluate import evaluate
+    assert evaluate(str(out), str(root), device="cpu")["n_test"] == len(ckpt["test_items"])

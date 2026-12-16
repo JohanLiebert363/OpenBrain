@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from brain_tumor.data import IMAGE_SIZE, build_transforms, load_grayscale  # noqa: E402
 from brain_tumor.model import build_model, load_checkpoint  # noqa: E402
@@ -81,7 +82,7 @@ def save_overlay(image_path: str, checkpoint_path: str, out_path: str) -> None:
     pred = int(probs.argmax())
     tumor_prob = float(probs[1])
 
-    base = np.asarray(gray.resize((IMAGE_SIZE, IMAGE_SIZE)))
+    base = np.asarray(gray.resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR))
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     fig = plt.figure(figsize=(4, 4))
@@ -102,7 +103,10 @@ def main(argv=None) -> None:
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--out", required=True)
     args = p.parse_args(argv)
-    save_overlay(args.image, args.checkpoint, args.out)
+    try:
+        save_overlay(args.image, args.checkpoint, args.out)
+    except (ValueError, FileNotFoundError) as e:
+        p.error(str(e))
     print(f"saved overlay to {args.out}")
 
 

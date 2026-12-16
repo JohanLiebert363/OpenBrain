@@ -29,6 +29,8 @@ def _relative(items, data_dir):
 
 def train(data_dir, out_path, epochs=5, batch_size=32, lr=1e-4, seed=42,
           pretrained=True, device=None):
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -36,6 +38,11 @@ def train(data_dir, out_path, epochs=5, batch_size=32, lr=1e-4, seed=42,
 
     items = scan_dataset(data_dir)
     train_items, val_items, test_items = split_dataset(items, VAL_FRAC, TEST_FRAC, seed)
+
+    for name, part in (("train", train_items), ("val", val_items), ("test", test_items)):
+        print(f"{name}: {len(part)} images "
+              f"(no_tumor={sum(1 for _, l in part if l == 0)}, "
+              f"tumor={sum(1 for _, l in part if l == 1)})")
 
     generator = torch.Generator().manual_seed(seed)
     train_loader = DataLoader(
@@ -94,11 +101,15 @@ def train(data_dir, out_path, epochs=5, batch_size=32, lr=1e-4, seed=42,
             best_val_loss, best_epoch, best_acc = val_loss, epoch, val_acc
             torch.save({"model_state": model.state_dict(), **saved}, out_path)
 
+    if best_epoch == 0:
+        raise RuntimeError(
+            "no checkpoint saved: validation loss was never finite; "
+            "check the data and learning rate")
     return {"val_loss": best_val_loss, "best_epoch": best_epoch,
             "train_loss": train_loss, "val_accuracy": best_acc}
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description="Train the brain MRI tumor classifier.")
     p.add_argument("--data_dir", required=True)
     p.add_argument("--out", required=True)
@@ -107,9 +118,12 @@ def main():
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no_pretrained", action="store_true")
-    a = p.parse_args()
-    result = train(a.data_dir, a.out, epochs=a.epochs, batch_size=a.batch_size,
-                   lr=a.lr, seed=a.seed, pretrained=not a.no_pretrained)
+    a = p.parse_args(argv)
+    try:
+        result = train(a.data_dir, a.out, epochs=a.epochs, batch_size=a.batch_size,
+                       lr=a.lr, seed=a.seed, pretrained=not a.no_pretrained)
+    except (ValueError, FileNotFoundError) as e:
+        p.error(str(e))
     print(result)
 
 

@@ -71,3 +71,11 @@ def test_load_checkpoint_missing_key_raises(tmp_path):
     torch.save({"test_items": []}, p)
     with pytest.raises(ValueError, match="model_state"):
         load_checkpoint(str(p))
+
+
+def test_main_missing_checkpoint_exits_with_message(tmp_path, capsys):
+    from brain_tumor.evaluate import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--checkpoint", str(tmp_path / "nope.pt"), "--data_dir", str(tmp_path)])
+    assert exc.value.code != 0
+    assert "checkpoint not found" in capsys.readouterr().err

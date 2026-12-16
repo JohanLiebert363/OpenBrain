@@ -22,7 +22,10 @@ def load_checkpoint(path, device="cpu") -> dict:
     """Safely load a training checkpoint (tensors/lists/str/int only)."""
     if not os.path.isfile(path):
         raise FileNotFoundError(f"checkpoint not found: {path}")
-    ckpt = torch.load(path, map_location=device, weights_only=True)
+    try:
+        ckpt = torch.load(path, map_location=device, weights_only=True)
+    except Exception as exc:
+        raise ValueError(f"{path} is not a valid checkpoint file: {exc}") from exc
     missing = [k for k in ("model_state", "test_items")
                if not isinstance(ckpt, dict) or k not in ckpt]
     if missing:

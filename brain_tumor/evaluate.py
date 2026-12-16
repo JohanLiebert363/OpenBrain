@@ -94,12 +94,15 @@ def evaluate(checkpoint_path, data_dir, device=None):
     return {**metrics, "n_test": len(items), "confusion_matrix_path": png}
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description="Evaluate on the checkpoint's test split.")
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--data_dir", required=True)
-    a = p.parse_args()
-    evaluate(a.checkpoint, a.data_dir)
+    a = p.parse_args(argv)
+    try:
+        evaluate(a.checkpoint, a.data_dir)
+    except (ValueError, FileNotFoundError) as e:
+        p.error(str(e))
 
 
 if __name__ == "__main__":
