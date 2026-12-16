@@ -1,0 +1,149 @@
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from brain_tumor.data import (
+    MRIDataset,
+    build_transforms,
+    class_weights,
+    scan_dataset,
+    split_dataset,
+)
+from conftest import make_image, structured_array
+
+
+def test_scan_labels(dataset_root):
+    items = scan_dataset(str(dataset_root))
+    assert len(items) == 12
+    assert {l for _, l in items} == {0, 1}
+    assert all(("no_tumor" in p) == (l == 0) for p, l in items)
+
+
+def test_scan_skips_corrupt_file(dataset_root):
+    bad = dataset_root / "tumor" / "broken.png"
+    bad.write_bytes(b"this is not an image")
+    (dataset_root / "no_tumor" / "notes.txt").write_text("hello")
+    with pytest.warns(UserWarning) as rec:
+        items = scan_dataset(str(dataset_root))
+    msgs = " ".join(str(w.message) for w in rec)
+    assert "broken.png" in msgs and "notes.txt" in msgs
+    assert len(items) == 12
+    assert not any(p.endswith("broken.png") for p, _ in items)
+
+
+def test_scan_missing_root_raises_valueerror(tmp_path):
+    missing = tmp_path / "nope"
+    with pytest.raises(ValueError, match="nope"):
+        scan_dataset(str(missing))
+
+
+def test_scan_empty_class_folder_raises_valueerror(dataset_root):
+    for f in (dataset_root / "tumor").iterdir():
+        f.unlink()
+    with pytest.raises(ValueError, match="tumor"):
+        scan_dataset(str(dataset_root))
+
+
+def test_scan_missing_class_folder_raises_valueerror(dataset_root):
+    import shutil
+
+    shutil.rmtree(dataset_root / "no_tumor")
+    with pytest.raises(ValueError, match="no_tumor"):
+        scan_dataset(str(dataset_root))
+
+
+def test_split_keeps_duplicates_together(tmp_path):
+    items = []
+    for i in range(30):
+        p = tmp_path / f"a{i}.png"
+        make_image(i).save(p)
+        items.append((str(p), i % 2))
+    img = make_image(1000)
+    orig, copy, small = tmp_path / "d_orig.png", tmp_path / "d_copy.png", tmp_path / "d_small.png"
+    img.save(orig)
+    img.save(copy)
+    img.resize((48, 48)).save(small)
+    dups = [(str(orig), 1), (str(copy), 1), (str(small), 1)]
+    items += dups
+    for seed in range(5):
+        splits = split_dataset(items, 0.2, 0.2, seed)
+        homes = [i for i, s in enumerate(splits) for d in dups if d in s]
+        assert len(homes) == 3 and len(set(homes)) == 1
+        assert sum(len(s) for s in splits) == len(items)
+
+
+def test_split_deterministic_and_disjoint(tmp_path):
+    items = []
+    for i in range(20):
+        p = tmp_path / f"a{i}.png"
+        make_image(i).save(p)
+        items.append((str(p), i % 2))
+    a = split_dataset(items, 0.2, 0.2, 7)
+    assert a == split_dataset(items, 0.2, 0.2, 7)
+    paths = [p for s in a for p, _ in s]
+    assert len(paths) == len(set(paths)) == 20
+
+
+def test_split_sizes_roughly_match_fractions(tmp_path):
+    items = []
+    for i in range(50):
+        p = tmp_path / f"a{i}.png"
+        make_image(i).save(p)
+        items.append((str(p), i % 2))
+    train, val, test = split_dataset(items, 0.2, 0.2, 0)
+    assert abs(len(val) - 10) <= 3
+    assert abs(len(test) - 10) <= 3
+    assert len(train) + len(val) + len(test) == 50
+
+
+@pytest.mark.parametrize("kind", ["rgb", "rgba", "gray16", "int32", "nonsquare", "tiny"])
+def test_dataset_returns_3x224x224(tmp_path, kind):
+    arr = structured_array(5, (120, 80) if kind == "nonsquare" else (96, 96))
+    if kind == "rgb":
+        img = Image.fromarray(np.stack([arr] * 3, -1), "RGB")
+    elif kind == "rgba":
+        img = Image.fromarray(np.stack([arr] * 3 + [np.full_like(arr, 255)], -1), "RGBA")
+    elif kind == "gray16":
+        img = Image.fromarray(arr.astype(np.uint16) * 200)
+    elif kind == "int32":
+        img = Image.fromarray(arr.astype(np.int32) * 200).convert("I")
+    elif kind == "tiny":
+        img = Image.fromarray(arr[:10, :10], "L")
+    else:
+        img = Image.fromarray(arr, "L")
+    p = tmp_path / ("x.tiff" if kind == "int32" else "x.png")
+    img.save(p)
+    for train in (False, True):
+        ds = MRIDataset([(str(p), 1)], build_transforms(train))
+        x, y = ds[0]
+        assert x.shape == (3, 224, 224) and x.dtype == torch.float32
+        assert y == 1
+        mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+        raw = x * std + mean  # undo normalization: channels must be replicas
+        assert torch.allclose(raw[0], raw[1], atol=1e-5)
+        assert torch.allclose(raw[1], raw[2], atol=1e-5)
+
+
+def test_16bit_is_scaled_not_clipped(tmp_path):
+    arr = (structured_array(3).astype(np.uint16) * 250)  # values up to ~63750
+    p = tmp_path / "x.png"
+    Image.fromarray(arr).save(p)
+    x, _ = MRIDataset([(str(p), 0)], build_transforms(False))[0]
+    # clipping would saturate almost everything at 255; scaling keeps variation
+    assert x[0].std() > 0.3
+
+
+def test_class_weights_use_only_given_items():
+    items = [("a", 0)] * 90 + [("b", 1)] * 10
+    w = class_weights(items)
+    assert w.shape == (2,)
+    assert torch.allclose(w, torch.tensor([100 / 180, 100 / 20]))
+    w2 = class_weights([("a", 0)] * 5 + [("b", 1)] * 5)
+    assert torch.allclose(w2, torch.tensor([1.0, 1.0]))
+
+
+def test_class_weights_missing_class_is_finite():
+    w = class_weights([("a", 0)] * 4)
+    assert torch.isfinite(w).all()
