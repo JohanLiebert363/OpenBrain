@@ -131,3 +131,17 @@ def test_cli_new_flags_and_compatible_defaults():
     assert (b.strategy, b.resize, b.augment, b.head_epochs, b.head_lr,
             b.backbone_lr, b.split_seed) == ("staged", "pad", "conservative", 4,
                                              2e-3, 3e-5, 9)
+
+
+def test_history_learning_rates_per_stage(tmp_path):
+    root = _make_root(tmp_path)
+    full = _quick(root, tmp_path / "f.pt", epochs=1, lr=2e-4)
+    staged = _quick(root, tmp_path / "s.pt", strategy="staged", head_epochs=1,
+                    epochs=1, head_lr=1e-3, lr=1e-4, backbone_lr=1e-5)
+    with open(full["history_path"]) as f:
+        (row,) = json.load(f)
+    assert row["lr"] == pytest.approx(2e-4) and row["backbone_lr"] == pytest.approx(2e-4)
+    with open(staged["history_path"]) as f:
+        head, l4 = json.load(f)
+    assert head["lr"] == pytest.approx(1e-3) and head["backbone_lr"] == 0.0
+    assert l4["lr"] == pytest.approx(1e-4) and l4["backbone_lr"] == pytest.approx(1e-5)

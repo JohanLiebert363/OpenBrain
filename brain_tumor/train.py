@@ -251,11 +251,9 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
 
     if strategy == "full":
         set_trainable(model, "full")
+        # full fine-tuning: backbone and head share one parameter group / rate
         last["stopped_early"] = run_stage(
-            "full", adamw(model.parameters(), lr=lr), epochs, backbone_group=None)
-        # full fine-tuning: backbone and head share one rate
-        for r in history:
-            r["backbone_lr"] = r["lr"]
+            "full", adamw(model.parameters(), lr=lr), epochs, backbone_group=0)
     else:
         set_trainable(model, "head")
         run_stage("head", adamw(model.fc.parameters(), lr=head_lr),
@@ -269,8 +267,6 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
         ])
         last["stopped_early"] = run_stage("layer4", optimizer, epochs,
                                           backbone_group=0)
-    with open(history_path, "w") as f:
-        json.dump(history, f, indent=2)
 
     if best["epoch"] == 0:
         raise RuntimeError(
