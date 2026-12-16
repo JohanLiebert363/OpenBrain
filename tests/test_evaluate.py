@@ -79,3 +79,46 @@ def test_main_missing_checkpoint_exits_with_message(tmp_path, capsys):
         main(["--checkpoint", str(tmp_path / "nope.pt"), "--data_dir", str(tmp_path)])
     assert exc.value.code != 0
     assert "checkpoint not found" in capsys.readouterr().err
+
+
+def test_compute_metrics_reports_false_negatives_and_positives():
+    m = compute_metrics([1, 1, 1, 0, 0], [1, 0, 0, 1, 0])
+    assert m["false_negatives"] == 2
+    assert m["false_positives"] == 1
+
+
+def test_evaluate_prints_false_negatives(tmp_path, capsys):
+    root = _make_root(tmp_path)
+    ckpt = tmp_path / "best.pt"
+    train(str(root), str(ckpt), epochs=1, batch_size=4, pretrained=False, device="cpu")
+    capsys.readouterr()
+    res = evaluate(str(ckpt), str(root), device="cpu")
+    out = capsys.readouterr().out
+    assert "False negatives (missed tumors)" in out
+    assert res["false_negatives"] == res["confusion_matrix"][1][0]
+
+
+def test_evaluate_uses_the_checkpoints_resize_mode(tmp_path, monkeypatch):
+    import brain_tumor.evaluate as ev
+    root = _make_root(tmp_path)
+    ckpt = tmp_path / "pad.pt"
+    train(str(root), str(ckpt), epochs=1, batch_size=4, pretrained=False,
+          device="cpu", resize="pad")
+    seen = []
+    real = ev.build_transforms
+    monkeypatch.setattr(ev, "build_transforms",
+                        lambda train, **kw: seen.append(kw) or real(train, **kw))
+    evaluate(str(ckpt), str(root), device="cpu")
+    assert seen and seen[0].get("resize") == "pad"
+
+
+def test_old_checkpoint_without_config_still_evaluates(tmp_path):
+    root = _make_root(tmp_path)
+    new = tmp_path / "new.pt"
+    train(str(root), str(new), epochs=1, batch_size=4, pretrained=False, device="cpu")
+    c = torch.load(new, weights_only=True)
+    old = {k: c[k] for k in ("model_state", "test_items", "val_items",
+                             "train_items", "seed", "class_names")}
+    torch.save(old, tmp_path / "old.pt")
+    res = evaluate(str(tmp_path / "old.pt"), str(root), device="cpu")
+    assert res["n_test"] == len(old["test_items"])

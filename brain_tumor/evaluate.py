@@ -23,6 +23,8 @@ def compute_metrics(y_true, y_pred):
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     return {
         "confusion_matrix": cm.tolist(),
+        "false_negatives": int(cm[1][0]),   # tumors predicted as no_tumor
+        "false_positives": int(cm[0][1]),   # healthy scans flagged as tumor
         "tumor_recall": float(recall_score(
             y_true, y_pred, pos_label=1, zero_division=0)),
         "tumor_precision": float(precision_score(
@@ -54,6 +56,8 @@ def evaluate(checkpoint_path, data_dir, device=None):
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     ckpt = load_checkpoint(checkpoint_path, device)
     class_names = ckpt.get("class_names", ["no_tumor", "tumor"])
+    # checkpoints written before the resize option existed used "stretch"
+    resize = ckpt.get("config", {}).get("resize", "stretch")
 
     items = [(os.path.join(data_dir, rel), int(label))
              for rel, label in ckpt["test_items"]]
@@ -67,7 +71,7 @@ def evaluate(checkpoint_path, data_dir, device=None):
     model.load_state_dict(ckpt["model_state"])
     model.to(device).eval()
 
-    loader = DataLoader(MRIDataset(items, build_transforms(train=False)),
+    loader = DataLoader(MRIDataset(items, build_transforms(False, resize=resize)),
                         batch_size=32, shuffle=False, num_workers=0)
     y_true, y_pred = [], []
     with torch.no_grad():
@@ -86,6 +90,9 @@ def evaluate(checkpoint_path, data_dir, device=None):
     print(" " * w + "".join(f"{n:>{w}}" for n in class_names))
     for name, row in zip(class_names, cm):
         print(f"{name:<{w}}" + "".join(f"{v:>{w}}" for v in row))
+    n_tumor = sum(cm[1])
+    print(f"False negatives (missed tumors): {metrics['false_negatives']} of {n_tumor}")
+    print(f"False positives (false alarms):  {metrics['false_positives']} of {sum(cm[0])}")
     print(f"Tumor recall:    {metrics['tumor_recall']:.3f}")
     print(f"Tumor precision: {metrics['tumor_precision']:.3f}")
     print(f"Accuracy:        {metrics['accuracy']:.3f}")

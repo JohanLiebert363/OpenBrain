@@ -48,3 +48,35 @@ def test_save_overlay_writes_png(tmp_path):
     out = tmp_path / "sub" / "overlay.png"
     save_overlay(str(root / "tumor" / "img0.png"), str(ckpt), str(out))
     assert out.exists() and os.path.getsize(out) > 0
+
+
+def _root(tmp_path):
+    root = tmp_path / "data"
+    for cls, base in (("tumor", 0), ("no_tumor", 1000)):
+        d = root / cls
+        d.mkdir(parents=True)
+        for i in range(12):
+            make_image(base + i, size=(80, 120)).save(d / f"img{i}.png")
+    return root
+
+
+def test_save_overlay_with_pad_checkpoint(tmp_path):
+    root = _root(tmp_path)
+    ckpt = tmp_path / "pad.pt"
+    train(str(root), str(ckpt), epochs=1, batch_size=4, pretrained=False,
+          device="cpu", resize="pad", strategy="staged", head_epochs=1)
+    out = tmp_path / "o.png"
+    save_overlay(str(root / "tumor" / "img0.png"), str(ckpt), str(out))
+    assert out.stat().st_size > 0
+
+
+def test_save_overlay_with_old_checkpoint_format(tmp_path):
+    root = _root(tmp_path)
+    new = tmp_path / "new.pt"
+    train(str(root), str(new), epochs=1, batch_size=4, pretrained=False, device="cpu")
+    c = torch.load(new, weights_only=True)
+    torch.save({k: c[k] for k in ("model_state", "test_items", "class_names")},
+               tmp_path / "old.pt")
+    out = tmp_path / "o.png"
+    save_overlay(str(root / "tumor" / "img0.png"), str(tmp_path / "old.pt"), str(out))
+    assert out.stat().st_size > 0

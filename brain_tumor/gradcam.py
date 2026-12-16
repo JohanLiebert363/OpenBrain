@@ -9,9 +9,13 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
-from PIL import Image  # noqa: E402
 
-from brain_tumor.data import IMAGE_SIZE, build_transforms, load_grayscale  # noqa: E402
+from brain_tumor.data import (  # noqa: E402
+    IMAGE_SIZE,
+    build_transforms,
+    load_grayscale,
+    resize_for_display,
+)
 from brain_tumor.model import build_model, load_checkpoint  # noqa: E402
 
 DEFAULT_CLASS_NAMES = ["no_tumor", "tumor"]
@@ -70,19 +74,20 @@ def save_overlay(image_path: str, checkpoint_path: str, out_path: str) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     ckpt = load_checkpoint(checkpoint_path, device)
     class_names = list(ckpt.get("class_names", DEFAULT_CLASS_NAMES))
+    resize = ckpt.get("config", {}).get("resize", "stretch")
     model = build_model(pretrained=False)
     model.load_state_dict(ckpt["model_state"])
     model.to(device).eval()
 
     gray = load_grayscale(image_path)
-    tensor = build_transforms(train=False)(gray).to(device)
+    tensor = build_transforms(False, resize=resize)(gray).to(device)
     cam = grad_cam(model, tensor, target_class=1)
     with torch.no_grad():
         probs = torch.softmax(model(tensor.unsqueeze(0)), dim=1)[0]
     pred = int(probs.argmax())
     tumor_prob = float(probs[1])
 
-    base = np.asarray(gray.resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR))
+    base = np.asarray(resize_for_display(gray, resize))
     out_dir = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(out_dir, exist_ok=True)
     fig = plt.figure(figsize=(4, 4))

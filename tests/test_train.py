@@ -84,8 +84,11 @@ import brain_tumor.train as train_mod
 def _patch_val_losses(monkeypatch, losses):
     """Replace validation with a scripted sequence of losses (accuracy 0.5)."""
     seq = iter(losses)
-    monkeypatch.setattr(train_mod, "_evaluate",
-                        lambda model, loader, criterion, device: (next(seq), 0.5))
+    monkeypatch.setattr(
+        train_mod, "_evaluate",
+        lambda model, loader, criterion, device: {
+            "loss": next(seq), "acc": 0.5, "tumor_recall": 0.5,
+            "false_negatives": 1})
 
 
 def test_early_stopping_stops_after_patience_epochs_without_improvement(
@@ -134,8 +137,9 @@ def test_history_is_saved_with_loss_and_accuracy_per_epoch(tmp_path):
         history = json.load(f)
     assert [row["epoch"] for row in history] == [1, 2]
     for row in history:
-        assert set(row) == {"epoch", "train_loss", "train_acc", "val_loss",
-                            "val_acc", "lr"}
+        assert {"epoch", "stage", "train_loss", "train_acc", "val_loss",
+                "val_acc", "val_tumor_recall", "val_false_negatives",
+                "lr", "backbone_lr"} == set(row)
         assert 0.0 <= row["train_acc"] <= 1.0 and 0.0 <= row["val_acc"] <= 1.0
     curves = tmp_path / "ckpt" / "best_curves.png"
     assert curves.exists() and curves.stat().st_size > 0
