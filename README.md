@@ -1,6 +1,6 @@
 # Brain MRI Tumor Classifier
 
-Fine-tunes a pretrained ResNet-18 to classify brain MRI slices as tumor / no tumor, with honest evaluation and Grad-CAM heatmaps.
+Fine-tunes a pretrained ResNet (18, 34 or 50) to classify brain MRI slices as tumor / no tumor. Includes honest evaluation (confidence intervals, calibration, duplicate-aware splits, cross-validation), Grad-CAM heatmaps, ensembles, batch prediction, model export and a local web demo.
 
 > **Disclaimer: this is not a medical device and is not for diagnosis.**
 > It is a research and education project. Do not use its output for any clinical or health decision.
@@ -25,7 +25,7 @@ data/
 
 Images may sit directly in each class folder or in subfolders of it (for example one folder per patient); class folders are searched recursively and hidden files/folders are ignored.
 
-Both folders must exist and contain at least one valid image. Any image format Pillow can read works (RGB, RGBA, grayscale, 16-bit; any size). Images are converted to grayscale, resized to 224x224 (stretched by default, or aspect-preserving with black padding via `--resize pad`) and replicated to 3 channels. Non-image or corrupt files are skipped with a warning.
+Both folders must exist and contain at least one valid image. Any image format Pillow can read works (RGB, RGBA, grayscale, 16-bit, signed or float; any size). Non-negative high-bit-depth images are scaled by their maximum; images with negative values are min-max scaled. Transparent pixels become black. Images are converted to grayscale, resized to 224x224 (stretched by default, or aspect-preserving with black padding via `--resize pad`) and replicated to 3 channels. Non-image or corrupt files are skipped with a warning.
 
 ## Usage
 
@@ -42,6 +42,18 @@ Training options (defaults keep the earlier behaviour):
 - `--resize stretch` stretches every image to 224x224. `--resize pad` keeps the aspect ratio and pads with black. Evaluation and Grad-CAM read the mode from the checkpoint.
 - `--augment current` (default): rotation up to ±10°, shift up to 5%, zoom 0.95–1.05, left-right flip, ±10% brightness/contrast. `--augment conservative`: rotation up to ±5° and left-right flip only. `--augment none`: no augmentation. No preset crops, warps or flips vertically. Validation and test images are never augmented.
 - `--split_seed` fixes the data split independently of `--seed`, so training randomness can vary while the test set stays the same.
+- `--arch resnet18` (default), `resnet34` or `resnet50`. The arch is stored in the checkpoint, and every other command rebuilds the same network from it. `--strategy staged` works with every arch.
+- `--threshold_strategy` picks the decision threshold on P(tumor) **on the validation split only**, from the best checkpoint's probabilities, and stores it in the checkpoint. Every other command applies it.
+
+  | `--threshold_strategy` | threshold |
+  |---|---|
+  | `fixed` (default) | 0.5 |
+  | `target_recall` | the highest threshold whose validation tumor recall is at least `--target_recall` (default 0.95), so the fewest false alarms at that recall |
+  | `youden` | maximises TPR − FPR on validation (ties: higher threshold) |
+
+  The validation split holds only about 39 images, so a tuned threshold is noisy: one tumor more or less moves recall by several points. Expect test recall below the target, and confirm with cross-validation.
+
+Training and validation loss are the class-weighted mean over the whole split, so they no longer depend on the batch size (see the v0.2 note under Results).
 
 Writes, next to `--out`:
 - the checkpoint, holding the best weights, the exact split (train, val and test file lists), and the complete experiment configuration (strategy, resize, augmentation, learning rates, seeds, duplicate thresholds and the leakage-audit result);
@@ -54,17 +66,34 @@ Evaluate on the checkpoint's held-out test split:
 
 ```bash
 python -m brain_tumor.evaluate --checkpoint checkpoints/best.pt --data_dir data
+python -m brain_tumor.evaluate --checkpoint checkpoints/best.pt --data_dir data --tta --per_image_csv outputs/test_predictions.csv
 ```
 
-Prints the confusion matrix, the number of missed tumors (false negatives) and false alarms, tumor recall, tumor precision and accuracy, and saves `checkpoints/best_confusion_matrix.png` next to the checkpoint. Use the same `--data_dir` as in training.
+A slice counts as tumor when P(tumor) ≥ threshold. The threshold is the one stored in the checkpoint (0.5 for older checkpoints). At 0.5 this is the old argmax rule, except that an exact 50/50 tie now counts as tumor.
+- `--threshold 0.3` overrides the checkpoint's threshold.
+- `--tta` averages P(tumor) over each image and its left-right flip.
+- `--n_boot 2000` sets the number of bootstrap resamples for confidence intervals (`0` turns the bootstrap off).
+- `--json path` writes every number to this file (default `<checkpoint>_metrics.json`).
+- `--per_image_csv path` writes `path,label,prob,pred` for every test image: missed tumors first, then false alarms.
+
+The report prints the confusion matrix, the missed tumors (most confidently missed first), and recall, precision, specificity, NPV, accuracy and F1, each with a 95% Wilson and a 95% bootstrap interval. It also prints ROC AUC, PR AUC, Brier score and calibration error. It saves `best_confusion_matrix.png`, `best_roc.png`, `best_pr.png`, `best_calibration.png` and `best_metrics.json` next to the checkpoint. Use the same `--data_dir` as in training.
 
 Grad-CAM heatmap for one image:
 
 ```bash
 python -m brain_tumor.gradcam --image data/tumor/example.png --checkpoint checkpoints/best.pt --out outputs/example_overlay.png
+python -m brain_tumor.gradcam --image data/tumor/example.png --checkpoint checkpoints/best.pt --out outputs/example_pair.png --side_by_side
 ```
 
-Writes the image with the tumor-class heatmap overlaid, titled with the predicted class and tumor probability. The heatmap shows where the model looked, not proof that it looked at the right thing.
+Writes the image with the tumor-class heatmap overlaid. The arch, resize mode and decision threshold come from the checkpoint. The title shows the predicted class, P(tumor) and the threshold. `--side_by_side` puts the original image next to the overlay. Grad-CAM runs on the plain image, without test-time augmentation. The heatmap shows where the model looked, not proof that it looked at the right thing.
+
+Batch prediction for one image or a folder (no labels needed):
+
+```bash
+python -m brain_tumor.predict --checkpoint checkpoints/best.pt --input scans/ --out_csv outputs/predictions.csv
+```
+
+Folders are searched recursively, in sorted order. Hidden files are ignored and unreadable files are skipped with a warning. It prints P(tumor) and the predicted class for each image. `--out_csv` also writes `path, tumor_prob, prediction, threshold, disclaimer`. Options: `--threshold` (default: the checkpoint's), `--tta` and `--batch_size` (default 32).
 
 ## Reading the metrics
 <img width="400" height="400" alt="image" src="https://github.com/user-attachments/assets/438c086e-06b6-49fa-ae11-82700604df19" />
@@ -79,6 +108,10 @@ The confusion matrix has true classes as rows and predicted classes as columns, 
 - **Tumor recall** = TP / (TP + FN): the share of real tumors found. This matters most, because a missed tumor is the costly error.
 - **Tumor precision** = TP / (TP + FP): of the slices flagged as tumor, how many really are. Raising recall usually costs precision (more false alarms), so read the two together.
 - **Accuracy** can mislead when classes are imbalanced: predicting "no tumor" for everything scores high accuracy with zero recall. Training uses class-weighted loss computed from the train split only, but always check recall.
+- **Specificity** = TN / (TN + FP): the share of healthy scans correctly cleared. **NPV** = TN / (TN + FN): when the model says "no tumor", how often that is true. **F1** is the harmonic mean of recall and precision.
+- **ROC AUC** is the chance that a random tumor slice gets a higher P(tumor) than a random healthy one (0.5 = guessing, 1.0 = perfect ranking). It does not depend on the threshold. **PR AUC** (average precision) summarises precision against recall; compare it with the tumor prevalence (the dashed line), not with 0.5. Both are "n/a" when the test set holds only one class.
+- **Confidence intervals.** Every proportion gets two 95% intervals. **Wilson** is a closed formula that stays honest for small counts and at 0% or 100%. **Bootstrap** resamples the test images with replacement 2000 times (seed 0, so it is reproducible) and also covers AUC and F1. Resamples where a metric is undefined are skipped, and the report says how many were used. On small sets the bootstrap is too narrow (with 100% recall every resample gives [1.000, 1.000]), so trust Wilson for proportions there. Overlapping intervals mean two runs cannot be told apart on this test set.
+- **Calibration** asks whether "P(tumor) = 0.8" really means a tumor 80% of the time. **Brier score** = mean (P(tumor) − label)², 0 is perfect. **ECE** sorts predictions into 10 equal-width probability bins and averages the gap between the observed tumor rate and the mean predicted probability, weighted by bin size. The reliability diagram plots the bins against the diagonal; points under it mean the model is over-confident about tumor. With small test sets most bins hold a handful of images, so read ECE as rough.
 - **Small test sets are noisy.** With about 250 images the test split holds roughly 38, so one image moves accuracy by about 2.6 points. Don't compare runs on test scores, and don't change settings to raise them: tune on the validation curves, then evaluate on test once.
 
 ## Duplicate-aware split
@@ -109,7 +142,61 @@ python -m brain_tumor.experiments --data_dir data --out_dir experiments --seeds 
 
 This trains each configuration (`baseline_full`, `staged`, `pad_resize`, `conservative_aug`, `combined`) with every seed on one fixed split (`--split_seed 42`). It writes `experiments/summary.json` with validation loss, accuracy, tumor recall and missed tumors (mean ± std) and selects the configuration with the lowest mean validation loss. Only with `--evaluate_test` are the selected configuration and the baseline then evaluated on the test split. The test results are reported, never used to choose.
 
+## Cross-validation
+
+```bash
+python -m brain_tumor.cv --data_dir data --out_dir runs/cv --folds 5 --seed 42 \
+    --arch resnet18 --strategy full --threshold_strategy youden
+```
+
+Gives steadier model-selection estimates than one validation split.
+- Near-duplicate groups never span folds, and folds are stratified by class at group level.
+- Each fold is held out once. An inner validation split (15%, group-aware) is carved from the remaining folds for early stopping, learning-rate scheduling and threshold tuning. The held-out fold is never seen during training.
+- Writes per-fold and mean ± std (sample) loss (unweighted cross-entropy), accuracy, tumor recall, precision and ROC AUC to `runs/cv/cv_summary.json`, and each fold's checkpoint to `runs/cv/fold<k>/best.pt`.
+- Accepts the main training options (`--arch --strategy --resize --augment --epochs --batch_size --lr --patience --weight_decay --head_epochs --head_lr --backbone_lr --no_pretrained --threshold_strategy --target_recall`). `--folds` must be at least 2 and at most the number of near-duplicate groups per class.
+- It costs about k normal training runs. Use it to compare configurations, not in place of the one-time held-out test evaluation: CV runs over the whole `data_dir`, so take any test score from a separate `train.py` split.
+
+## Ensembles
+
+```bash
+python -m brain_tumor.ensemble --checkpoints runs/s0.pt runs/s1.pt runs/s2.pt --data_dir data
+python -m brain_tumor.ensemble --checkpoints runs/s0.pt runs/s1.pt --data_dir data --tta --json outputs/ensemble.json
+```
+
+Averages P(tumor) over two or more checkpoints on their shared held-out test split. Each member uses its own arch and resize mode, so members may differ.
+- **Same split required.** Every checkpoint must store the identical test split (and validation split, where stored); otherwise the command refuses. With different splits, one member's training images could be another member's test images, which would inflate the score. Train members with the same `--split_seed` and data, and vary `--seed`, `--arch`, `--resize` and so on.
+- **One threshold.** `--threshold` (default 0.5) applies to the ensemble and to every member, so they are compared at the same operating point. Per-member tuned thresholds are shown but not used.
+- **Does it help?** The report lists accuracy, tumor recall, precision, ROC AUC, missed tumors and false alarms for the ensemble and for each member. `--json` also saves per-image probabilities.
+
+Choose members and settings on validation results, not on these test numbers.
+
+## Export and web demo
+
+> **Disclaimer: this is not a medical device and is not for diagnosis.** Every output below repeats this.
+
+```bash
+python -m brain_tumor.export --checkpoint checkpoints/best.pt --out exported/model.pt2                 # torch.export (recommended)
+python -m brain_tumor.export --checkpoint checkpoints/best.pt --out exported/model.ts                  # TorchScript
+python -m brain_tumor.export --checkpoint checkpoints/best.pt --out exported/model.onnx --format onnx  # needs extras
+```
+
+The exported model takes a normalized float32 tensor `(N, 3, 224, 224)` and returns softmax probabilities `(N, 2)`, ordered `no_tumor`, `tumor`. A sidecar `<out>.json` records the preprocessing (resize mode, ImageNet mean/std), the decision threshold, the class names and the disclaimer. Every export is reloaded and checked against the PyTorch model (outputs must agree within 1e-5); ONNX is checked only when `onnxruntime` is installed. TorchScript is deprecated in recent PyTorch, and on Python 3.14 this project reaches it through private torch functions, so prefer `.pt2` (`torch.export.load(path).module()`).
+
+Local web demo:
+
+```bash
+pip install -r requirements-extra.txt
+python -m brain_tumor.app --checkpoint checkpoints/best.pt   # http://127.0.0.1:7860
+```
+
+Upload an MRI slice to see P(tumor), the predicted class (using the checkpoint's threshold) and a Grad-CAM overlay. The server listens only on this machine (`--host 127.0.0.1`, `--port 7860`); a public link is created only with `--share`.
+
+`requirements-extra.txt` holds the optional packages: `gradio` for the demo, and `onnx`, `onnxscript` and `onnxruntime` for ONNX export. Nothing else needs them.
+
 ## Results — v0.1
+
+> **v0.2 note.** v0.1 averaged the class-weighted loss per batch, so its loss values depended on batch size and composition. v0.2 uses the true weighted mean over each split, which can change the chosen best epoch. Signed/float and transparent images are now loaded correctly (the v0.1 dataset had none). The v0.1 numbers below have not been re-run, so their loss values are not directly comparable with v0.2 runs.
+
 
 > These results come from a small public dataset and are not clinical evidence. The disclaimer at the top applies.
 
