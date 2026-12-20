@@ -19,7 +19,10 @@ def load_grayscale(path):
     """Open an image of any common mode as an 8-bit grayscale ("L") PIL image.
 
     16-bit / integer / float images are scaled to 0-255 by dividing by their
-    maximum rather than clipped. RGB/RGBA and other modes convert to "L".
+    maximum rather than clipped; if they hold negative values they are
+    min-max scaled instead, so signed data keeps its contrast. Transparent
+    pixels (RGBA, LA, palette transparency) are composited onto black.
+    RGB and other modes convert to "L".
     """
     with Image.open(path) as img:
         img.load()
@@ -27,11 +30,18 @@ def load_grayscale(path):
             return img.copy()
         if img.mode.startswith("I") or img.mode == "F":
             arr = np.asarray(img, dtype=np.float64)
-            peak = arr.max()
-            if peak > 0:
+            arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+            lo, peak = arr.min(), arr.max()
+            if lo < 0:
+                arr = ((arr - lo) / (peak - lo) * 255.0 if peak > lo
+                       else np.zeros_like(arr))  # constant negative image -> black
+            elif peak > 0:
                 arr = arr / peak * 255.0
             arr = np.clip(arr, 0, 255)
             return Image.fromarray(arr.astype(np.uint8), "L")
+        if "A" in img.getbands() or "transparency" in img.info:
+            black = Image.new("RGBA", img.size, (0, 0, 0, 255))
+            return Image.alpha_composite(black, img.convert("RGBA")).convert("L")
         return img.convert("L")
 
 

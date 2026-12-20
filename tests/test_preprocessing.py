@@ -107,3 +107,43 @@ def test_all_presets_are_picklable():
     for resize in ("stretch", "pad"):
         for aug in ("none", "conservative", "current"):
             pickle.dumps(build_transforms(True, resize=resize, augment=aug))
+
+
+def test_signed_integer_image_keeps_contrast(tmp_path):
+    from brain_tumor.data import load_grayscale
+    arr = np.full((20, 20), -500, dtype=np.int32)
+    arr[5:10, 5:10] = -100
+    p = tmp_path / "signed.tif"
+    Image.fromarray(arr, "I").save(p)
+    out = np.asarray(load_grayscale(str(p)))
+    assert out[0, 0] == 0 and out[7, 7] == 255
+
+
+def test_float_image_with_negatives_is_min_max_scaled(tmp_path):
+    from brain_tumor.data import load_grayscale
+    arr = np.full((10, 10), -1.0, dtype=np.float32)
+    arr[0, 1], arr[0, 2] = 0.0, 1.0
+    p = tmp_path / "f.tif"
+    Image.fromarray(arr, "F").save(p)
+    out = np.asarray(load_grayscale(str(p)))
+    assert (out[0, 0], out[0, 2]) == (0, 255)
+    assert 126 <= out[0, 1] <= 128  # 0.0 is the midpoint of [-1, 1]
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "LA"])
+def test_transparent_pixels_become_black(tmp_path, mode):
+    from brain_tumor.data import load_grayscale
+    im = Image.new("RGBA", (10, 10), (255, 255, 255, 0))  # transparent white
+    im.paste((200, 200, 200, 255), (2, 2, 6, 6))           # opaque grey square
+    p = tmp_path / "a.png"
+    im.convert(mode).save(p)
+    out = np.asarray(load_grayscale(str(p)))
+    assert out[0, 0] == 0
+    assert out[3, 3] == 200
+
+
+def test_constant_negative_image_does_not_crash(tmp_path):
+    from brain_tumor.data import load_grayscale
+    p = tmp_path / "c.tif"
+    Image.fromarray(np.full((8, 8), -7, dtype=np.int32), "I").save(p)
+    assert np.asarray(load_grayscale(str(p))).max() == 0

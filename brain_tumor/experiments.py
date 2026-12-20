@@ -40,6 +40,9 @@ def _mean_std(values):
 def run_experiments(data_dir, out_dir, configs=None, seeds=(0, 1, 2), split_seed=42,
                     evaluate_test=False, baseline="baseline_full", **train_kwargs):
     configs = CONFIGS if configs is None else configs
+    if len(set(seeds)) != len(seeds):
+        # duplicate seeds would overwrite the same checkpoint and be counted twice
+        raise ValueError(f"seeds must be unique, got {list(seeds)}")
     os.makedirs(out_dir, exist_ok=True)
     results = {}
     for name, cfg in configs.items():
