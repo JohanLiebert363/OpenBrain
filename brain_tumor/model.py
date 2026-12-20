@@ -6,16 +6,32 @@ from torch import nn
 from torchvision import models
 
 
-def build_model(pretrained: bool = True) -> nn.Module:
-    """Build ResNet-18 with a 2-output head.
+ARCHS = {
+    "resnet18": (models.resnet18, models.ResNet18_Weights.IMAGENET1K_V1),
+    "resnet34": (models.resnet34, models.ResNet34_Weights.IMAGENET1K_V1),
+    "resnet50": (models.resnet50, models.ResNet50_Weights.IMAGENET1K_V2),
+}
+DEFAULT_ARCH = "resnet18"
+
+
+def build_model(pretrained: bool = True, arch: str = DEFAULT_ARCH) -> nn.Module:
+    """Build a ResNet (`arch` in ARCHS) with a 2-output head.
 
     With pretrained=False no weights are downloaded (no network access).
-    `model.layer4` stays accessible for Grad-CAM.
+    Every arch keeps `model.layer4` and `model.fc`, so staged training and
+    Grad-CAM work unchanged.
     """
-    weights = models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
-    model = models.resnet18(weights=weights)
+    if arch not in ARCHS:
+        raise ValueError(f"arch must be one of {tuple(ARCHS)}, got {arch!r}")
+    ctor, default_weights = ARCHS[arch]
+    model = ctor(weights=default_weights if pretrained else None)
     model.fc = nn.Linear(model.fc.in_features, 2)
     return model
+
+
+def checkpoint_arch(ckpt: dict) -> str:
+    """The arch a checkpoint was trained with (old checkpoints: resnet18)."""
+    return ckpt.get("config", {}).get("arch", DEFAULT_ARCH)
 
 
 STAGES = ("full", "head", "layer4")
