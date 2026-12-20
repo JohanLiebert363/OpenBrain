@@ -66,16 +66,16 @@ def test_staged_head_stage_does_not_change_backbone(tmp_path, monkeypatch):
     from brain_tumor.model import build_model
     reference = build_model(pretrained=False).conv1.weight.detach().clone()
     monkeypatch.setattr(train_mod, "build_model",
-                        lambda pretrained: _seeded_model(pretrained))
+                        lambda pretrained, arch="resnet18": _seeded_model(pretrained, arch))
     _quick(_make_root(tmp_path), tmp_path / "s.pt", strategy="staged",
            head_epochs=2, epochs=1)
     assert torch.equal(seen["conv1"], reference)
 
 
-def _seeded_model(pretrained):
+def _seeded_model(pretrained, arch="resnet18"):
     from brain_tumor.model import build_model
     torch.manual_seed(123)
-    return build_model(pretrained=pretrained)
+    return build_model(pretrained=pretrained, arch=arch)
 
 
 def test_checkpoint_records_full_experiment_config(tmp_path):
