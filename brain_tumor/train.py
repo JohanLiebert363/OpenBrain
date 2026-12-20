@@ -7,8 +7,16 @@ Strategies:
            layer4 and fine-tunes it with a lower learning rate than the head.
 
 Only the train split is used for weight updates; only the val split is used
-for model selection, learning-rate scheduling and early stopping. The test
-split is stored in the checkpoint for `evaluate.py` and never loaded here.
+for model selection, learning-rate scheduling, early stopping and choosing
+the decision threshold. The test split is stored in the checkpoint for
+`evaluate.py` and never loaded here.
+
+Decision threshold (--threshold_strategy), picked on the val split after
+training from the best checkpoint's P(tumor) and stored in its config:
+  fixed         - 0.5 (default; same decisions as argmax).
+  target_recall - the highest threshold whose val tumor recall is at least
+                  --target_recall (fewer false alarms at the wanted recall).
+  youden        - maximises TPR - FPR (Youden's J) on val.
 """
 import argparse
 import copy
@@ -39,7 +47,14 @@ from brain_tumor.data import (  # noqa: E402
     scan_dataset,
     split_dataset,
 )
-from brain_tumor.model import build_model, set_train_mode, set_trainable  # noqa: E402
+from brain_tumor.inference import DEFAULT_THRESHOLD, tumor_probs_batch  # noqa: E402
+from brain_tumor.model import (  # noqa: E402
+    ARCHS,
+    DEFAULT_ARCH,
+    build_model,
+    set_train_mode,
+    set_trainable,
+)
 
 VAL_FRAC = 0.15
 TEST_FRAC = 0.15
@@ -47,27 +62,109 @@ CLASS_NAMES = ["no_tumor", "tumor"]
 STRATEGIES = ("full", "staged")
 LR_FACTOR = 0.5      # ReduceLROnPlateau: multiply lr by this on a plateau
 LR_PATIENCE = 2      # ...after this many epochs without val-loss improvement
+THRESHOLD_STRATEGIES = ("fixed", "target_recall", "youden")
+
+
+def _check_threshold_args(strategy, target_recall):
+    if strategy not in THRESHOLD_STRATEGIES:
+        raise ValueError(f"threshold_strategy must be one of {THRESHOLD_STRATEGIES}, "
+                         f"got {strategy!r}")
+    if not 0.0 < target_recall <= 1.0:  # also rejects NaN
+        raise ValueError(f"target_recall must be in (0, 1], got {target_recall}")
+
+
+def _as_arrays(probs, labels):
+    probs = np.asarray(probs, dtype=np.float64).ravel()
+    labels = np.asarray(labels).astype(np.int64).ravel()
+    if len(probs) != len(labels):
+        raise ValueError(f"probs and labels must have the same length, got "
+                         f"{len(probs)} and {len(labels)}")
+    return probs, labels
+
+
+def choose_threshold(probs, labels, strategy="fixed", target_recall=0.95):
+    """Pick the P(tumor) decision threshold (tumor iff p >= threshold).
+
+    `probs`/`labels` must come from the validation split only. Candidates are
+    the observed probabilities.
+      fixed:         0.5.
+      target_recall: the highest candidate whose tumor recall >= target_recall
+                     (0.5 if there are no tumors).
+      youden:        the candidate maximising TPR - FPR; ties go to the higher
+                     threshold (0.5 if either class is missing).
+    """
+    _check_threshold_args(strategy, target_recall)
+    probs, labels = _as_arrays(probs, labels)
+    if strategy == "fixed":
+        return DEFAULT_THRESHOLD
+    pos, neg = probs[labels == 1], probs[labels != 1]
+    n_pos, n_neg = len(pos), len(neg)
+    candidates = sorted(set(probs.tolist()), reverse=True)
+    if strategy == "target_recall":
+        if n_pos == 0:
+            return DEFAULT_THRESHOLD
+        for t in candidates:  # descending: the first hit is the highest
+            if int((pos >= t).sum()) >= target_recall * n_pos - 1e-9:
+                return float(t)
+        return float(candidates[-1])  # unreachable: min prob gives recall 1
+    if n_pos == 0 or n_neg == 0:
+        return DEFAULT_THRESHOLD
+    best_t, best_score = None, None
+    for t in candidates:
+        # TPR - FPR scaled by n_pos * n_neg: exact integer comparison
+        score = int((pos >= t).sum()) * n_neg - int((neg >= t).sum()) * n_pos
+        if best_score is None or score > best_score:  # strict: ties keep higher t
+            best_t, best_score = t, score
+    return float(best_t)
+
+
+def threshold_metrics(probs, labels, threshold):
+    """Tumor recall and precision when predicting tumor iff p >= threshold
+    (0.0 when undefined)."""
+    probs, labels = _as_arrays(probs, labels)
+    pred = probs >= threshold
+    tp = int((pred & (labels == 1)).sum())
+    fp = int((pred & (labels != 1)).sum())
+    fn = int((~pred & (labels == 1)).sum())
+    return {"recall": tp / (tp + fn) if tp + fn else 0.0,
+            "precision": tp / (tp + fp) if tp + fp else 0.0}
 
 
 def _relative(items, data_dir):
     return [(Path(p).relative_to(data_dir).as_posix(), int(l)) for p, l in items]
 
 
+def _weighted_loss_parts(loss, y, criterion):
+    """(weighted loss sum, weight sum) of one batch.
+
+    A class-weighted mean-reduction CrossEntropyLoss returns
+    sum(w_i * l_i) / sum(w_i), so summing these parts over batches and
+    dividing gives the dataset-level weighted mean regardless of batch size
+    (multiplying by len(y) would not).
+    """
+    weight = getattr(criterion, "weight", None)
+    w = float(weight[y].sum().item()) if weight is not None else float(len(y))
+    return loss.item() * w, w
+
+
 def _evaluate(model, loader, criterion, device):
-    """Validation metrics: loss, accuracy, tumor recall and missed tumors."""
+    """Validation metrics: loss (dataset-level weighted mean), accuracy,
+    tumor recall and missed tumors."""
     model.eval()
-    total, correct, n, tp, fn = 0.0, 0, 0, 0, 0
+    total, total_w, correct, n, tp, fn = 0.0, 0.0, 0, 0, 0, 0
     with torch.no_grad():
         for x, y in loader:
             x, y = x.to(device), y.to(device)
             logits = model(x)
             pred = logits.argmax(1)
-            total += criterion(logits, y).item() * len(y)
+            loss_sum, w = _weighted_loss_parts(criterion(logits, y), y, criterion)
+            total += loss_sum
+            total_w += w
             correct += (pred == y).sum().item()
             tp += ((pred == 1) & (y == 1)).sum().item()
             fn += ((pred == 0) & (y == 1)).sum().item()
             n += len(y)
-    return {"loss": total / n, "acc": correct / n,
+    return {"loss": total / total_w, "acc": correct / n,
             "tumor_recall": tp / (tp + fn) if tp + fn else 0.0,
             "false_negatives": fn}
 
@@ -100,7 +197,8 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
           pretrained=True, device=None, weight_decay=1e-4, patience=5,
           max_grad_norm=1.0, strategy="full", resize="stretch",
           augment="current", head_epochs=10, head_lr=1e-3, backbone_lr=1e-5,
-          split_seed=None):
+          split_seed=None, arch=DEFAULT_ARCH, threshold_strategy="fixed",
+          target_recall=0.95, splits=None):
     """Train and save the best-val-loss checkpoint to `out_path`.
 
     `epochs` is the maximum for the full strategy, or for stage 2 of the
@@ -109,6 +207,14 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
     `backbone_lr` is layer4's rate in stage 2; `head_lr` is stage 1's rate.
     `seed` controls training randomness; `split_seed` (default: `seed`)
     controls the train/val/test split, so runs can vary one but not the other.
+    `arch` is one of model.ARCHS. After training, the decision threshold is
+    chosen on the val split by `threshold_strategy` (see choose_threshold)
+    and stored in the checkpoint config.
+
+    `splits`, if given, is (train_items, val_items, test_items) of
+    [(absolute path under data_dir, label)]: used instead of scanning and
+    splitting data_dir (e.g. by cross-validation). The cross-split
+    near-duplicate audit still runs on them.
     """
     if epochs < 1:
         raise ValueError(f"epochs must be >= 1, got {epochs}")
@@ -122,20 +228,41 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
         raise ValueError(f"resize must be one of {RESIZE_MODES}, got {resize!r}")
     if augment not in AUGMENT_MODES:
         raise ValueError(f"augment must be one of {AUGMENT_MODES}, got {augment!r}")
+    if arch not in ARCHS:
+        raise ValueError(f"arch must be one of {tuple(ARCHS)}, got {arch!r}")
+    _check_threshold_args(threshold_strategy, target_recall)
+    if splits is not None:
+        splits = list(splits)
+        if len(splits) != 3:
+            raise ValueError("splits must be (train_items, val_items, test_items), "
+                             f"got {len(splits)} part(s)")
+        splits = [[(str(p), int(l)) for p, l in part] for part in splits]
+        for name, part in zip(("train", "val"), splits):
+            if not part:
+                raise ValueError(f"explicit {name} split is empty")
     split_seed = seed if split_seed is None else split_seed
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
 
-    items = scan_dataset(data_dir)
-    train_items, val_items, test_items = split_dataset(
-        items, VAL_FRAC, TEST_FRAC, split_seed)
+    if splits is None:
+        items = scan_dataset(data_dir)
+        train_items, val_items, test_items = split_dataset(
+            items, VAL_FRAC, TEST_FRAC, split_seed)
+    else:
+        train_items, val_items, test_items = splits
     leaks = find_cross_split_duplicates(
         {"train": train_items, "val": val_items, "test": test_items})
     if leaks:  # cannot happen with split_dataset; kept as a hard guard
         raise RuntimeError(f"{len(leaks)} near-duplicate pairs cross splits, "
                            f"e.g. {leaks[0]}")
+
+    if len(train_items) < 2:
+        # drop_last would leave no batch, and BatchNorm needs > 1 sample
+        raise ValueError(f"train split needs at least 2 images, got {len(train_items)}")
+    if not val_items:
+        raise ValueError("val split is empty")
 
     for name, part in (("train", train_items), ("val", val_items), ("test", test_items)):
         print(f"{name}: {len(part)} images "
@@ -153,11 +280,11 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
         batch_size=batch_size, shuffle=False, num_workers=0,
     )
 
-    model = build_model(pretrained=pretrained).to(device)
+    model = build_model(pretrained=pretrained, arch=arch).to(device)
     criterion = nn.CrossEntropyLoss(weight=class_weights(train_items).to(device))
 
     config = {
-        "strategy": strategy, "resize": resize, "augment": augment,
+        "arch": arch, "strategy": strategy, "resize": resize, "augment": augment,
         "epochs": epochs, "head_epochs": head_epochs if strategy == "staged" else 0,
         "batch_size": batch_size, "lr": lr, "head_lr": head_lr,
         "backbone_lr": backbone_lr, "weight_decay": weight_decay,
@@ -166,7 +293,9 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
         "pretrained": pretrained, "seed": seed, "split_seed": split_seed,
         "val_frac": VAL_FRAC, "test_frac": TEST_FRAC,
         "near_dup_hash_bits": NEAR_DUP_HASH_BITS, "near_dup_corr": NEAR_DUP_CORR,
-        "cross_split_duplicates": len(leaks),
+        "cross_split_duplicates": len(leaks), "explicit_splits": splits is not None,
+        "threshold_strategy": threshold_strategy, "target_recall": target_recall,
+        "threshold": DEFAULT_THRESHOLD,
     }
     saved = {
         "test_items": _relative(test_items, data_dir),
@@ -199,7 +328,7 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
             bb_lr_now = (optimizer.param_groups[backbone_group]["lr"]
                          if backbone_group is not None else 0.0)
             set_train_mode(model)
-            total, correct, n = 0.0, 0, 0
+            total, total_w, correct, n = 0.0, 0.0, 0, 0
             for x, y in train_loader:
                 x, y = x.to(device), y.to(device)
                 optimizer.zero_grad()
@@ -208,10 +337,12 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
                 loss.backward()
                 clip_grad_norm_(trainable, max_grad_norm)
                 optimizer.step()
-                total += loss.item() * len(y)
+                loss_sum, w = _weighted_loss_parts(loss, y, criterion)
+                total += loss_sum
+                total_w += w
                 correct += (logits.argmax(1) == y).sum().item()
                 n += len(y)
-            train_loss, train_acc = total / n, correct / n
+            train_loss, train_acc = total / total_w, correct / n
             last["train_loss"] = train_loss
 
             val = _evaluate(model, val_loader, criterion, device)
@@ -273,10 +404,34 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
             "no checkpoint saved: validation loss was never finite; "
             "check the data and learning rate")
     _plot_history(history, curves_path)
+
+    # Decision threshold: best weights, val split only (never test).
+    model.load_state_dict(best["state"])
+    val_probs, val_labels = [], []
+    for x, y in val_loader:
+        val_probs.extend(tumor_probs_batch(model, x.to(device)).cpu().tolist())
+        val_labels.extend(int(v) for v in y.tolist())
+    threshold = choose_threshold(val_probs, val_labels, threshold_strategy,
+                                 target_recall)
+    at_threshold = threshold_metrics(val_probs, val_labels, threshold)
+    ckpt = torch.load(out_path, map_location="cpu", weights_only=True)
+    ckpt["config"].update(
+        threshold=threshold, threshold_strategy=threshold_strategy,
+        target_recall=target_recall,
+        threshold_val_recall=at_threshold["recall"],
+        threshold_val_precision=at_threshold["precision"])
+    torch.save(ckpt, out_path)
+    print(f"threshold [{threshold_strategy}] = {threshold:.4f}: "
+          f"val tumor recall={at_threshold['recall']:.3f} "
+          f"precision={at_threshold['precision']:.3f}")
     return {"val_loss": best["val_loss"], "best_epoch": best["epoch"],
             "train_loss": last["train_loss"], "val_accuracy": best["acc"],
             "epochs_run": len(history), "stopped_early": last["stopped_early"],
-            "history_path": history_path, "curves_path": curves_path}
+            "history_path": history_path, "curves_path": curves_path,
+            "arch": arch, "threshold": threshold,
+            "threshold_strategy": threshold_strategy, "target_recall": target_recall,
+            "val_recall_at_threshold": at_threshold["recall"],
+            "val_precision_at_threshold": at_threshold["precision"]}
 
 
 def build_parser():
@@ -310,6 +465,14 @@ def build_parser():
                    help="staged: learning rate of layer4 in stage 2")
     p.add_argument("--split_seed", type=int, default=None,
                    help="seed for the data split (default: --seed)")
+    p.add_argument("--arch", choices=list(ARCHS), default=DEFAULT_ARCH,
+                   help="ResNet backbone")
+    p.add_argument("--threshold_strategy", choices=THRESHOLD_STRATEGIES,
+                   default="fixed",
+                   help="decision threshold chosen on the val split: fixed 0.5, "
+                        "highest one reaching --target_recall, or Youden's J")
+    p.add_argument("--target_recall", type=float, default=0.95,
+                   help="target_recall strategy: wanted val tumor recall, in (0, 1]")
     return p
 
 
@@ -323,7 +486,9 @@ def main(argv=None):
                        max_grad_norm=a.max_grad_norm, strategy=a.strategy,
                        resize=a.resize, augment=a.augment,
                        head_epochs=a.head_epochs, head_lr=a.head_lr,
-                       backbone_lr=a.backbone_lr, split_seed=a.split_seed)
+                       backbone_lr=a.backbone_lr, split_seed=a.split_seed,
+                       arch=a.arch, threshold_strategy=a.threshold_strategy,
+                       target_recall=a.target_recall)
     except (ValueError, FileNotFoundError) as e:
         p.error(str(e))
     print(result)
