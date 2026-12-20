@@ -1,0 +1,12 @@
+# Optional extras. Not needed for training, evaluation, prediction or
+# TorchScript / torch.export (pt2) export; install with:
+#   pip install -r requirements-extra.txt
+
+# Web demo (python -m brain_tumor.app)
+gradio>=4.0
+
+# ONNX export (python -m brain_tumor.export --format onnx)
+onnx>=1.14
+onnxscript>=0.1
+# Optional: verifies ONNX outputs against PyTorch after export
+onnxruntime>=1.16
