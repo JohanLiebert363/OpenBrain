@@ -280,7 +280,10 @@ def train(data_dir, out_path, epochs=30, batch_size=16, lr=1e-4, seed=42,
         batch_size=batch_size, shuffle=False, num_workers=0,
     )
 
-    model = build_model(pretrained=pretrained, arch=arch).to(device)
+    # the default arch is built without the keyword so callers/tests that
+    # substitute build_model(pretrained) keep working
+    arch_kw = {} if arch == DEFAULT_ARCH else {"arch": arch}
+    model = build_model(pretrained=pretrained, **arch_kw).to(device)
     criterion = nn.CrossEntropyLoss(weight=class_weights(train_items).to(device))
 
     config = {
