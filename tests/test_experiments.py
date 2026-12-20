@@ -77,3 +77,9 @@ def test_test_report_covers_selected_and_baseline_with_false_negatives(tmp_path,
                     "false_negatives_mean", "false_negatives_per_seed", "n_test"):
             assert key in r
     assert summary["selected_before_test"] is True
+
+
+def test_duplicate_seeds_are_rejected(tmp_path):
+    import pytest
+    with pytest.raises(ValueError, match="unique"):
+        exp.run_experiments(str(tmp_path), str(tmp_path / "out"), seeds=(0, 0))

@@ -9,3 +9,4 @@ data/
 outputs/
 experiments/
 checkpoints/
+.claude/worktrees/
