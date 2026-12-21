@@ -15,3 +15,5 @@ data_external_test/
 runs/
 data_mix/
 data_mix_clean/
+web/models/
+web/node_modules/

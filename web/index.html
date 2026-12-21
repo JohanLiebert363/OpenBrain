@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBrain: brain MRI tumor research demo</title>
+<meta name="description" content="Check one brain MRI slice for signs of a tumor with a research model that runs entirely in your browser. Not a medical device.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="masthead">
+  <h1>OpenBrain</h1>
+  <p class="lede">A research model that looks for brain tumors in one MRI slice. It runs in this browser: your image is never uploaded.</p>
+  <p class="warning"><strong>Not a medical device.</strong> For research and education only. Do not use it to diagnose, treat or rule out anything. If you have a health concern, see a doctor.</p>
+</header>
+
+<main>
+  <section class="reader" aria-label="Analyze an image">
+    <div class="viewer" id="viewer">
+      <canvas id="canvas" hidden aria-label="Image view"></canvas>
+      <div class="drop" id="drop">
+        <p class="drop-title">Drop an MRI slice here</p>
+        <p class="drop-sub">PNG or JPG, one 2-D slice. You can also paste an image.</p>
+        <label class="button" for="file">Choose a file</label>
+        <input id="file" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden>
+      </div>
+      <p class="corner tl" id="c-tl"></p>
+      <p class="corner tr" id="c-tr"></p>
+      <p class="corner bl" id="c-bl"></p>
+      <p class="corner br" id="c-br"></p>
+      <div class="busy" id="busy" hidden><p id="busy-text">Analyzing…</p></div>
+    </div>
+    <div class="views" role="radiogroup" aria-label="View" id="views" hidden>
+      <button role="radio" aria-checked="true" data-view="original">Original</button>
+      <button role="radio" aria-checked="false" data-view="input">Model input</button>
+      <button role="radio" aria-checked="false" data-view="heatmap">Heatmap</button>
+      <button role="radio" aria-checked="false" data-view="outline">Tumor outline</button>
+    </div>
+    <p class="view-note" id="view-note" hidden></p>
+
+    <div class="samples">
+      <p>No scan at hand? Try a slice from the figshare dataset (Cheng et al., CC BY 4.0). The classifier may have seen these slices in training, so they show how the demo works, not how accurate it is.</p>
+      <div class="sample-row" id="samples">
+        <button data-sample="samples/glioma.png">Glioma</button>
+        <button data-sample="samples/meningioma.png">Meningioma</button>
+        <button data-sample="samples/pituitary.png">Pituitary tumor</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="reading" aria-live="polite" aria-label="Result">
+    <div id="status" class="status">
+      <p id="status-text">Loading the models (about 150 MB, once; later visits use the copy in your browser).</p>
+      <progress id="load-progress" max="1" value="0"></progress>
+    </div>
+    <div id="result" hidden>
+      <p class="verdict" id="verdict"></p>
+      <p class="explain" id="explain"></p>
+
+      <figure class="ruler" aria-label="Calibrated probability of a tumor">
+        <div class="track">
+          <div class="band unsure-band" title="Unsure: between 0.2 and 0.8"></div>
+          <div class="tick" id="threshold-tick"></div>
+          <div class="marker" id="marker"></div>
+        </div>
+        <div class="scale"><span>0</span><span>0.2</span><span>0.5</span><span>0.8</span><span>1</span></div>
+        <figcaption>P(tumor) <strong id="prob"></strong>, calibrated. Between 0.2 and 0.8 the answer is “unsure”.</figcaption>
+      </figure>
+
+      <dl class="facts" id="facts"></dl>
+    </div>
+  </section>
+</main>
+
+<section class="about">
+  <div class="col">
+    <h2>What it does</h2>
+    <p>A ResNet-18 classifier decides tumor or no tumor after cropping the image to the head, like the Python app. Its probability is calibrated, and two checks flag images that are not brain MRIs: one on colour, one on how unusual the image looks to the model.</p>
+    <p>For a tumor verdict, a second model names the likely type (glioma, meningioma or pituitary) and a U-Net draws the tumor’s outline. The heatmap shows where the classifier looked, which is not proof that it looked at the right thing.</p>
+  </div>
+  <div class="col">
+    <h2>How far to trust it</h2>
+    <ul>
+      <li>98.8% accuracy on held-out public data; 98.7% on 627 images from an external dataset (PMRAM) after removing copies of training images. That external test is weak: PMRAM turned out to be partly repackaged public data.</li>
+      <li>Nearly all tumor-free training images come from one source, so part of what it learned may be that source rather than anatomy.</li>
+      <li>Outlines overlap hand-drawn ones by 0.80 on average (Dice) for 45 unseen patients; gliomas are hardest (0.69).</li>
+      <li>Untested on scans from other hospitals, scanners or MRI sequences. A wrong answer is likely there.</li>
+    </ul>
+  </div>
+  <div class="col">
+    <h2>Data and code</h2>
+    <p>Trained on public datasets: the figshare brain tumor dataset of Cheng et al. (CC BY 4.0), which also supplies the sample slices; the Kaggle Brain Tumor MRI Dataset (Nickparvar), which combines figshare, SARTAJ and Br35H; Br35H; and Kaggle’s Brain MRI Images for Brain Tumor Detection (Chakrabarty).</p>
+    <p>The models run with ONNX Runtime Web, loaded from jsDelivr. Nothing you open here is sent anywhere.</p>
+  </div>
+</section>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

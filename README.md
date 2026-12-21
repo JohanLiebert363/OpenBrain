@@ -320,6 +320,29 @@ Averages P(tumor) over two or more checkpoints on their shared held-out test spl
 
 Choose members and settings on validation results, not on these test numbers.
 
+## In-browser demo (public)
+
+**Live:** https://huggingface.co/spaces/denziii/openbrain-demo. It is a static page; the models run in the visitor's browser with ONNX Runtime Web, so images are never uploaded. It is not a medical device.
+
+The browser version (`web/`) is the same pipeline as `brain_tumor/analyzer.py`:
+- **Folded into the ONNX models** (`brain_tumor/web_export.py`): calibration, the "not a brain MRI" feature check and Grad-CAM. For a ResNet ending in average pooling and one linear layer, Grad-CAM's channel weights are exactly `fc.weight[1] / (H·W)`, so no gradients are needed. The tests check this against `brain_tumor.gradcam`.
+- **Ported to JavaScript** (`web/js/pipeline.js`): grayscale loading, the brain crop, Pillow's resize and the outline upscaling, with the libraries' exact arithmetic. That includes Pillow's fixed-point filters and its pass order, scipy's Gaussian summation order and border rules, and Python's half-to-even `round`.
+
+```bash
+python -m brain_tumor.web_export --out web/models                       # ONNX models + meta.json
+python scripts/web_parity_refs.py --out D:/OpenBrainData/web_parity     # Python references, 300 images
+cd web && npm test                                                      # parity test (needs onnxruntime-node, see web/package.json)
+python scripts/deploy_space.py --repo USER/openbrain-demo                # static Hugging Face Space
+```
+
+Parity on 300 images: MRIs from every source including the largest, PMRAM, figshare, chest X-rays, charts, photos and noise.
+- **Identical:** verdicts and tumor types on all 300; brain crops pixel for pixel on all 300.
+- **Probabilities and MRI-check distances:** within 0.00001.
+- **Grad-CAM:** within 0.00003.
+- **Outlines:** overlap the Python ones by at least 0.99999.
+
+The colour check samples large images on a grid, while Python shrinks them first. Its values can therefore differ slightly, but the 10% cut-off is far from every real MRI. 16-bit grayscale PNGs are decoded by the page itself and scaled like the Python loader, because browsers would cut them to 8 bits.
+
 ## Export and web demo
 
 > **Disclaimer: this is not a medical device and is not for diagnosis.** Every output below repeats this.

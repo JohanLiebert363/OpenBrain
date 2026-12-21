@@ -1,0 +1,122 @@
+:root {
+  --lightbox: #e8eef2;
+  --film: #000000;
+  --ink: #1b2733;
+  --muted: #5b6b78;
+  --rule: #c9d4dc;
+  --tumor: #d92b2b;
+  --clear: #1f7a6b;
+  --unsure: #b7791f;
+  --notmri: #6b4fbb;
+  --verdict: var(--ink);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--lightbox);
+  line-height: 1.5;
+  font-size: 17px;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.masthead, main, .about { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+.masthead { padding-top: 40px; padding-bottom: 28px; }
+.masthead h1 { font-size: 2.6rem; line-height: 1.05; margin: 0 0 10px; font-weight: 750; letter-spacing: -0.02em; }
+.lede { font-size: 1.2rem; max-width: 46ch; margin: 0 0 14px; }
+.warning { max-width: 70ch; margin: 0; color: var(--muted); font-size: 0.95rem; }
+.warning strong { color: var(--ink); }
+
+main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+
+/* the viewer: film on a light box */
+.viewer {
+  position: relative; background: var(--film); aspect-ratio: 1 / 1; width: 100%;
+  display: grid; place-items: center; overflow: hidden; border-radius: 3px;
+}
+.viewer.dragging { outline: 3px dashed #8fb3c9; outline-offset: -14px; }
+.viewer canvas { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
+.drop { text-align: center; color: #c7d3db; padding: 24px; }
+.drop-title { font-size: 1.5rem; font-weight: 650; margin: 0 0 6px; color: #fff; }
+.drop-sub { margin: 0 0 20px; font-size: 0.95rem; }
+.corner { position: absolute; margin: 0; font-size: 0.78rem; line-height: 1.35; color: #d7e2e9; max-width: 48%; pointer-events: none;
+  font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000; white-space: pre-line; }
+.corner.tl { top: 12px; left: 14px; }
+.corner.tr { top: 12px; right: 14px; text-align: right; }
+.corner.bl { bottom: 12px; left: 14px; }
+.corner.br { bottom: 12px; right: 14px; text-align: right; }
+.busy { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; color: #fff; font-weight: 600; }
+
+.button, .views button, .sample-row button {
+  font: inherit; cursor: pointer; border-radius: 3px;
+}
+.button { display: inline-block; background: var(--lightbox); color: var(--ink); padding: 10px 20px; font-weight: 650; }
+.button:hover { background: #fff; }
+
+.views { display: flex; gap: 0; margin-top: 12px; border: 1px solid var(--rule); border-radius: 3px; width: fit-content; overflow: hidden; flex-wrap: wrap; }
+.views button { background: transparent; border: 0; padding: 8px 14px; color: var(--muted); border-radius: 0; }
+.views button + button { border-left: 1px solid var(--rule); }
+.views button[aria-checked="true"] { background: var(--ink); color: #fff; }
+.views button:disabled { opacity: 0.4; cursor: not-allowed; }
+.view-note { color: var(--muted); font-size: 0.9rem; margin: 8px 0 0; max-width: 60ch; }
+
+.samples { margin-top: 22px; color: var(--muted); font-size: 0.92rem; }
+.samples p { margin: 0 0 8px; max-width: 62ch; }
+.sample-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.sample-row button { background: transparent; border: 1px solid var(--rule); padding: 6px 12px; color: var(--ink); }
+.sample-row button:hover { border-color: var(--ink); }
+
+:focus-visible { outline: 3px solid #2f6f9f; outline-offset: 2px; }
+
+/* the reading */
+.reading { padding-top: 4px; }
+.status p { margin: 0 0 8px; color: var(--muted); max-width: 44ch; }
+.status progress { width: 100%; max-width: 360px; accent-color: var(--ink); }
+.status.error p { color: var(--tumor); }
+
+.verdict { font-size: clamp(2.6rem, 5.5vw, 4.2rem); font-weight: 800; line-height: 1; margin: 0 0 14px; letter-spacing: -0.03em; color: var(--verdict); }
+.explain { margin: 0 0 28px; max-width: 42ch; font-size: 1.05rem; }
+#result[data-verdict="tumor"] { --verdict: var(--tumor); }
+#result[data-verdict="no_tumor"] { --verdict: var(--clear); }
+#result[data-verdict="unsure"] { --verdict: var(--unsure); }
+#result[data-verdict="not_mri"] { --verdict: var(--notmri); }
+
+.ruler { margin: 0 0 28px; }
+.track { position: relative; height: 34px; background: #fff; border: 1px solid var(--rule); border-radius: 2px; }
+.band { position: absolute; top: 0; bottom: 0; }
+.unsure-band { left: 20%; width: 60%;
+  background: repeating-linear-gradient(135deg, #f3e6cd 0 6px, #fbf4e6 6px 12px); }
+.tick { position: absolute; top: -6px; bottom: -6px; width: 2px; background: var(--ink); left: 50%; }
+.marker { position: absolute; top: 3px; bottom: 3px; width: 10px; margin-left: -5px; background: var(--verdict); border-radius: 1px;
+  transition: left 0.5s cubic-bezier(.2,.8,.2,1); left: 0; }
+.scale { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums;
+  position: relative; }
+.scale span:nth-child(2) { position: absolute; left: 20%; transform: translateX(-50%); }
+.scale span:nth-child(3) { position: absolute; left: 50%; transform: translateX(-50%); }
+.scale span:nth-child(4) { position: absolute; left: 80%; transform: translateX(-50%); }
+.ruler figcaption { margin-top: 10px; color: var(--muted); font-size: 0.92rem; }
+.ruler figcaption strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 0; font-size: 0.98rem; border-top: 1px solid var(--rule); padding-top: 18px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.typebars { display: grid; gap: 4px; margin-top: 2px; }
+.typebar { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; gap: 8px; font-size: 0.9rem; }
+.typebar .bar { height: 8px; background: #fff; border: 1px solid var(--rule); }
+.typebar .bar i { display: block; height: 100%; background: var(--ink); }
+
+.about { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; padding-top: 56px; padding-bottom: 64px; margin-top: 48px; border-top: 1px solid var(--rule); }
+.about h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.about p, .about li { font-size: 0.95rem; color: #33424f; max-width: 60ch; }
+.about ul { padding-left: 1.1em; margin: 0; }
+.about li + li { margin-top: 8px; }
+
+@media (max-width: 880px) {
+  main { grid-template-columns: 1fr; gap: 28px; }
+  .about { grid-template-columns: 1fr; gap: 24px; }
+  .masthead h1 { font-size: 2.1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marker { transition: none; }
+}

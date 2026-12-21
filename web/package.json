@@ -1,0 +1,9 @@
+{
+  "name": "openbrain-web",
+  "private": true,
+  "type": "module",
+  "description": "OpenBrain in-browser demo. Tests compare it with the Python app; they load onnxruntime-node from ORT_NODE_DIR (default D:/OpenBrainData/web_test_env/node_modules/onnxruntime-node).",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
