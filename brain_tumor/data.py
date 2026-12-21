@@ -22,8 +22,14 @@ def load_grayscale(path):
     maximum rather than clipped; if they hold negative values they are
     min-max scaled instead, so signed data keeps its contrast. Transparent
     pixels (RGBA, LA, palette transparency) are composited onto black.
-    RGB and other modes convert to "L".
+    RGB and other modes convert to "L". DICOM files (.dcm, or the DICM
+    marker) are converted by brain_tumor.dicom (middle frame of a series).
     """
+    if isinstance(path, (str, os.PathLike)):
+        from brain_tumor.dicom import is_dicom
+        if is_dicom(path):
+            from brain_tumor.dicom import dicom_to_gray
+            return dicom_to_gray(path)[0]
     with Image.open(path) as img:
         img.load()
         if img.mode == "L":

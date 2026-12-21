@@ -485,3 +485,10 @@ def test_save_cam_with_outline_panel(ckpt_dir, scans, tmp_path):
     mask[h // 3:h // 2, w // 3:w // 2] = True
     cli.save_cam(tm, path, str(out), standardize=False, mask=mask)
     assert out.exists() and out.stat().st_size > 0
+
+
+def test_find_by_name_matches_dicom(tmp_path):
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "slice_12.dcm").write_bytes(b"\0" * 128 + b"DICM")
+    found = cli.find_by_name("slice_12", str(tmp_path))
+    assert [os.path.basename(p) for p in found] == ["slice_12.dcm"]

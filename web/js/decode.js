@@ -3,6 +3,18 @@
 // ignores ICC profiles too). 16-bit grayscale PNGs, which browsers would cut to
 // their high byte, are decoded here and scaled by their maximum like Python.
 import { rgbaToGray, colourFraction } from "./pipeline.js";
+import { isDicom, dicomToGray } from "./dicom.js";
+
+const PHOTOMETRIC = { MONOCHROME1: "inverted grayscale" };
+
+function dicomNote(info) {
+  const parts = [`DICOM${info.modality ? ` ${info.modality}` : ""}`];
+  if (info.frames > 1) parts.push(`frame ${info.frame + 1} of ${info.frames} (the middle one)`);
+  parts.push(info.window ? `the file's window (centre ${+info.window[0].toFixed(1)}, width ${+info.window[1].toFixed(1)})`
+    : info.colour ? "colour" : "scaled from its darkest to its brightest value");
+  if (PHOTOMETRIC[info.photometric]) parts.push(PHOTOMETRIC[info.photometric]);
+  return `${parts.join(", ")}. The models were trained on PNG and JPG exports, so results on DICOM files are not validated`;
+}
 
 async function inflate(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
@@ -59,11 +71,15 @@ export async function decodeFile(file) {
   const buf = await file.arrayBuffer();
   const name = (file.name || "").toLowerCase();
   const head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 132));
-  const isDicom = name.endsWith(".dcm") || name.endsWith(".dicom")
-    || (head.length >= 132 && String.fromCharCode(...head.subarray(128, 132)) === "DICM");
-  if (isDicom) {
-    throw new Error("This is a DICOM file (.dcm), which this demo cannot read yet. "
-      + "Open the scan in a DICOM viewer, pick one slice and export it as PNG or JPG, then open that file here.");
+  if (isDicom(name, head)) {
+    const { gray, rgb, info } = await dicomToGray(buf);
+    const { w, h } = gray;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      if (rgb) rgba.set([rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2], 255], 4 * i);
+      else rgba.set([gray.data[i], gray.data[i], gray.data[i], 255], 4 * i);
+    }
+    return { gray, colour: rgb ? colourFraction(rgba, w, h) : 0, rgba, w, h, note: dicomNote(info), dicom: info };
   }
   if (name.endsWith(".heic") || name.endsWith(".heif")) {
     throw new Error("HEIC photos (the iPhone default) cannot be read by most browsers. "

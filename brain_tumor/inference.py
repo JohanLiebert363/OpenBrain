@@ -15,7 +15,7 @@ from brain_tumor.model import build_model, checkpoint_arch, load_checkpoint
 
 DEFAULT_CLASS_NAMES = ["no_tumor", "tumor"]
 DEFAULT_THRESHOLD = 0.5
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".dcm", ".dicom"}
 
 
 @dataclass

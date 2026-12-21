@@ -165,3 +165,17 @@ def test_outline_auto_found_next_to_checkpoint(tmp_path):
     _seg_ckpt(tmp_path / "seg_clean.pt")
     assert Analyzer.from_checkpoint(ck, device="cpu").seg is not None
     assert Analyzer.from_checkpoint(ck, device="cpu", seg_path=None).seg is None
+
+
+def test_analyze_path_reads_dicom(tmp_path):
+    pydicom = pytest.importorskip("pydicom")
+    from pydicom.data import get_testdata_file
+    from brain_tumor.dicom import dicom_to_gray
+    src = get_testdata_file("MR_small.dcm", download=False)
+    p = tmp_path / "IM0001"  # no extension, as on scanner CDs
+    p.write_bytes(open(src, "rb").read())
+    an = Analyzer.from_checkpoint(_ckpt(tmp_path / "m.pt"), device="cpu", subtype_path=None)
+    r = an.analyze_path(str(p))
+    assert r["colour_fraction"] == 0.0
+    ref = an.analyze_gray(dicom_to_gray(src)[0])
+    assert r["tumor_prob"] == pytest.approx(ref["tumor_prob"])

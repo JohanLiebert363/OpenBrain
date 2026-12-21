@@ -10,3 +10,10 @@ onnx>=1.14
 onnxscript>=0.1
 # Optional: verifies ONNX outputs against PyTorch after export
 onnxruntime>=1.16
+
+# DICOM input (.dcm files from scanners); pylibjpeg decodes compressed ones
+pydicom>=3.0
+pylibjpeg>=2.0
+pylibjpeg-libjpeg>=2.1
+pylibjpeg-openjpeg>=2.3
+pylibjpeg-rle>=2.0

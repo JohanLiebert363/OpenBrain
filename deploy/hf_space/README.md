@@ -12,7 +12,7 @@ pinned: false
 
 > **Research and education only. Not a medical device. It must not be used to diagnose, treat or rule out any condition.** A wrong answer is likely on images unlike its training data. Anyone with a health concern should see a doctor.
 
-Open one 2-D brain MRI slice (PNG or JPG). **Everything runs in your browser** (ONNX Runtime Web): the image is never uploaded. The models (about 150 MB) download once and stay in the browser's cache. The demo shows:
+Open one 2-D brain MRI slice: a DICOM file (.dcm) from the scanner, or a PNG or JPG. DICOM results have not been validated: the models were trained on PNG and JPG exports. **Everything runs in your browser** (ONNX Runtime Web): the image is never uploaded. The models (about 150 MB) download once and stay in the browser's cache. The demo shows:
 
 - a verdict: **TUMOR**, **NO TUMOR**, **UNSURE** (calibrated P(tumor) between 0.2 and 0.8) or **NOT A BRAIN MRI?** (the image is colourful, or unlike the training images to the model)
 - the most likely tumor type (glioma, meningioma or pituitary) for a TUMOR verdict

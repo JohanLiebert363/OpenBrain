@@ -320,6 +320,20 @@ Averages P(tumor) over two or more checkpoints on their shared held-out test spl
 
 Choose members and settings on validation results, not on these test numbers.
 
+## DICOM files
+
+Scanner files (`.dcm`, or files without an extension that start with the DICOM marker, as on scanner CDs) are read by `brain_tumor/dicom.py` everywhere a path is accepted: the terminal app, `predict`, and the in-browser demo. Install `pydicom` (and `pylibjpeg` with its plugins for compressed files), see `requirements-extra.txt`. One slice becomes an 8-bit grayscale image like this:
+
+1. stored values times `RescaleSlope`, plus `RescaleIntercept`;
+2. the file's first display window (`WindowCenter` / `WindowWidth`, with `VOILUTFunction` LINEAR, LINEAR_EXACT or SIGMOID as in the DICOM standard), or, when the file has none, the slice's own darkest-to-brightest range;
+3. inverted for `MONOCHROME1`, rounded and clipped to 0–255.
+
+A multi-frame file gives its middle frame. Patient fields are never read into results.
+
+The models were trained on PNG and JPG exports, whose contrast was chosen by whoever exported them. A DICOM file's own window can look different, so results on DICOM input have **not been validated**: treat them with extra caution.
+
+The browser reads DICOM itself (`web/js/dicom.js`): uncompressed (implicit/explicit VR, little and big endian), deflated, RLE, JPEG lossless, JPEG-LS and JPEG 2000 files, plus 8-bit JPEG baseline through the browser's own decoder. The JPEG-LS, JPEG 2000 and JPEG lossless decoders are downloaded from jsDelivr only when such a file is opened. On pydicom's test files plus ten from pydicom-data (`scripts/web_dicom_refs.py`, `web/test/dicom.test.mjs`), all 49 files both sides can read give pixel-identical grayscale, and both refuse the same unreadable ones. The 15 JPEG baseline files depend on the browser's decoder and were checked in Firefox: 12 are within 2 grey levels of Python. Two RGB secondary captures stored without the JPEG colour transform differ by up to 76, because the browser and libjpeg disagree on their colours; scanner MRIs are grayscale and not affected. One 12-bit JPEG (extended) file is refused with a message.
+
 ## In-browser demo (public)
 
 **Live:** https://huggingface.co/spaces/denziii/openbrain-demo. It is a static page; the models run in the visitor's browser with ONNX Runtime Web, so images are never uploaded. It is not a medical device.

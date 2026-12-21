@@ -106,8 +106,13 @@ class Analyzer:
                 "tumor_mask": mask, "tumor_area_pct": area}
 
     def analyze_path(self, path, threshold=None, tta=False):
-        with Image.open(path) as im:
-            im.load()
-            colour = T.colour_fraction(im)
+        from brain_tumor.dicom import dicom_to_rgb, is_dicom
+        if is_dicom(path):
+            rgb = dicom_to_rgb(path)
+            colour = T.colour_fraction(rgb) if rgb is not None else 0.0
+        else:
+            with Image.open(path) as im:
+                im.load()
+                colour = T.colour_fraction(im)
         return {"path": path,
                 **self.analyze_gray(load_grayscale(path), threshold, tta, colour)}

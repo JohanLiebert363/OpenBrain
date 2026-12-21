@@ -20,7 +20,7 @@
       <canvas id="canvas" hidden aria-label="Image view"></canvas>
       <div class="drop" id="drop">
         <p class="drop-title">Drop an MRI slice here</p>
-        <p class="drop-sub">One 2-D slice as PNG, JPG or another image file. You can also paste an image.</p>
+        <p class="drop-sub">One 2-D slice: a DICOM file from the scanner, or a PNG or JPG. You can also paste an image.</p>
         <button type="button" class="button" data-open>Choose a file</button>
       </div>
       <p class="corner tl" id="c-tl"></p>
@@ -29,7 +29,7 @@
       <p class="corner br" id="c-br"></p>
       <div class="busy" id="busy" hidden><p id="busy-text">Analyzing…</p></div>
     </div>
-    <input id="file" type="file" accept="image/*,.dcm,.dicom" class="visually-hidden" tabindex="-1" aria-hidden="true">
+    <input id="file" type="file" class="visually-hidden" tabindex="-1" aria-hidden="true">
     <div class="toolbar">
       <button type="button" class="open" id="open-another" data-open hidden>Open another image</button>
       <div class="views" role="radiogroup" aria-label="View" id="views" hidden>
