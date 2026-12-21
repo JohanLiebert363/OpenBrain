@@ -27,6 +27,19 @@ Images may sit directly in each class folder or in subfolders of it (for example
 
 Both folders must exist and contain at least one valid image. Any image format Pillow can read works (RGB, RGBA, grayscale, 16-bit, signed or float; any size). Non-negative high-bit-depth images are scaled by their maximum; images with negative values are min-max scaled. Transparent pixels become black. Images are converted to grayscale, resized to 224x224 (stretched by default, or aspect-preserving with black padding via `--resize pad`) and replicated to 3 channels. Non-image or corrupt files are skipped with a warning.
 
+## Terminal app
+
+A [rich](https://github.com/Textualize/rich) terminal UI for scoring images with a trained checkpoint:
+
+```bash
+python -m brain_tumor                                # interactive shell: type or drag in a file/folder
+python -m brain_tumor scan path/to/image_or_folder   # one-shot scan with a results table
+python -m brain_tumor scan scans/ --csv out.csv --cam cams/   # also save a CSV and Grad-CAM overlays
+python -m brain_tumor models                         # list checkpoints
+```
+
+The default model is `checkpoints/mix_clean.pt` if it exists. `--model NAME` picks another checkpoint, `--threshold` overrides its decision threshold and `--tta` averages each image with its flipped copy. Checkpoints trained on brain-cropped images are recognised automatically, and the same crop (`brain_tumor.standardize`) is then applied to every input. `--crop` or `--no-crop` overrides this. In the shell, `:model NAME`, `:models`, `:crop on|off`, `:tta on|off`, `help` and `quit` are available. Every run shows the "not a medical device" disclaimer.
+
 ## Usage
 
 Train (about 70/15/15 train/val/test split; keeps the best-validation-loss checkpoint):
