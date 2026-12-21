@@ -30,7 +30,7 @@ DEFAULT_DIR = "checkpoints"
 PREFERRED = ("mix_clean", "mix_raw_joint", "mix_full")
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages"}
 CLI_CSV_COLUMNS = ["path", "tumor_prob", "raw_prob", "prediction", "verdict", "subtype",
-                   "subtype_prob", "threshold", "preprocess", "ood_distance", "disclaimer"]
+                   "subtype_prob", "tumor_area_pct", "threshold", "preprocess", "ood_distance", "disclaimer"]
 
 
 # --- checkpoints -----------------------------------------------------------
@@ -114,8 +114,10 @@ def open_file(path):
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
 
-def save_cam(tm, path, out_path, standardize):
-    """Save a Grad-CAM overlay (tumor class) of the model's actual input."""
+def save_cam(tm, path, out_path, standardize, mask=None):
+    """Save a Grad-CAM overlay (tumor class) of the model's actual input and,
+    given the outline model's `mask` (size of the original image), a third
+    panel with that outline drawn on the original image."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -130,13 +132,19 @@ def save_cam(tm, path, out_path, standardize):
     prob = float(tumor_probs_batch(tm.model, x.unsqueeze(0))[0])
     base = np.asarray(resize_for_display(img, tm.resize))
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    fig, axes = plt.subplots(1, 2, figsize=(8, 4))
+    fig, axes = plt.subplots(1, 3 if mask is not None else 2,
+                             figsize=(12 if mask is not None else 8, 4))
     try:
         axes[0].imshow(base, cmap="gray")
         axes[0].set_title("model input")
         axes[1].imshow(base, cmap="gray")
         axes[1].imshow(cam, cmap="jet", alpha=0.4)
         axes[1].set_title(f"Grad-CAM  P(tumor) {prob:.2f}")
+        if mask is not None:
+            axes[2].imshow(np.asarray(load_grayscale(path)), cmap="gray")
+            if mask.any():
+                axes[2].contour(mask.astype(float), levels=[0.5], colors="red", linewidths=1.5)
+            axes[2].set_title(f"tumor outline  {100 * mask.mean():.1f}% of image")
         for ax in axes:
             ax.axis("off")
         fig.savefig(out_path, bbox_inches="tight")
@@ -172,12 +180,13 @@ def _onoff(flag):
     return "[green]on[/]" if flag else "[dim]off[/]"
 
 
-def _model_line(name, tm, standardize, trust=None, subtype=None):
+def _model_line(name, tm, standardize, trust=None, subtype=None, seg=None):
     line = (f"[bold]model[/] {name}  [dim]({tm.arch}, threshold {tm.threshold:.2f}, "
             f"{tm.device})[/]  brain crop: {_onoff(standardize)}")
-    if trust is not None or subtype is not None:
+    if trust is not None or subtype is not None or seg is not None:
         line += (f"  calibrated + MRI check: {_onoff(trust is not None)}"
-                 f"  tumor type: {_onoff(subtype is not None)}")
+                 f"  tumor type: {_onoff(subtype is not None)}"
+                 f"  outline: {_onoff(seg is not None)}")
     return line
 
 
@@ -217,6 +226,8 @@ def render_rows(console, rows, root=None):
         label, _, banner = VERDICTS[_verdict(r)]
         extra = (f", likely {r['subtype']} ({r['subtype_prob']:.2f})"
                  if r.get("subtype") else "")
+        if r.get("tumor_area_pct") is not None:
+            extra += f", outline {r['tumor_area_pct']:.1f}% of image"
         console.print(Text(f" -> {label}  (P(tumor) {r['tumor_prob']:.3f}{extra}) ",
                            style=banner))
         if _verdict(r) == "not_mri":
@@ -271,7 +282,7 @@ class _Session:
             self.an = Analyzer.from_checkpoint(path, self.args.device, crop=self.args.crop)
         self.tm = self.an.tm
         self.name = os.path.basename(path)[:-3]
-        self.last_path = None
+        self.last_path, self.last_mask = None, None
         self.show()
 
     @property
@@ -284,7 +295,7 @@ class _Session:
 
     def show(self):
         self.console.print(_model_line(self.name, self.tm, self.standardize,
-                                       self.an.trust, self.an.subtype))
+                                       self.an.trust, self.an.subtype, self.an.seg))
 
     def cam(self, out_dir):
         if not self.last_path:
@@ -292,7 +303,7 @@ class _Session:
             return None
         stem = os.path.splitext(os.path.basename(self.last_path))[0]
         out = save_cam(self.tm, self.last_path, os.path.join(out_dir, stem + "_cam.png"),
-                       self.standardize)
+                       self.standardize, mask=self.last_mask)
         self.console.print(f"heatmap saved to [bold]{out}[/] (opening it)")
         open_file(out)
         return out
@@ -306,7 +317,8 @@ class _Session:
             rows = score_images(self.an, paths, self.standardize, self.args.threshold,
                                 self.args.tta, on_step=lambda: prog.advance(task))
         render_rows(self.console, rows, root)
-        self.last_path = paths[-1] if len(paths) == 1 else self.last_path
+        if len(paths) == 1:
+            self.last_path, self.last_mask = paths[0], rows[0].get("tumor_mask")
         if self.args.cam:
             for p in paths:
                 stem = os.path.splitext(os.path.basename(p))[0]

@@ -38,7 +38,7 @@ python -m brain_tumor scan scans/ --csv out.csv --cam cams/   # also save a CSV 
 python -m brain_tumor models                         # list checkpoints
 ```
 
-The default model is `checkpoints/mix_clean.pt` if it exists. `--model NAME` picks another checkpoint, `--threshold` overrides its decision threshold and `--tta` averages each image with its flipped copy. Checkpoints trained on brain-cropped images are recognised automatically, and the same crop (`brain_tumor.standardize`) is then applied to every input. `--crop` or `--no-crop` overrides this. In the shell, `:model NAME`, `:models`, `:cam` (opens the Grad-CAM heatmap of the last image), `:crop on|off`, `:tta on|off`, `ls`, `cd`, `help` and `quit` are available. Every run shows the "not a medical device" disclaimer. The web demo (`python -m brain_tumor.app`) uses the same pipeline (`brain_tumor/analyzer.py`).
+The default model is `checkpoints/mix_clean.pt` if it exists. `--model NAME` picks another checkpoint, `--threshold` overrides its decision threshold and `--tta` averages each image with its flipped copy. Checkpoints trained on brain-cropped images are recognised automatically, and the same crop (`brain_tumor.standardize`) is then applied to every input. `--crop` or `--no-crop` overrides this. In the shell, `:model NAME`, `:models`, `:cam` (opens the Grad-CAM heatmap of the last image, plus the tumor outline when there is one), `:crop on|off`, `:tta on|off`, `ls`, `cd`, `help` and `quit` are available. Every run shows the "not a medical device" disclaimer. The web demo (`python -m brain_tumor.app`) uses the same pipeline (`brain_tumor/analyzer.py`).
 
 ## Verdicts: calibration, "not a brain MRI" check and tumor type
 
@@ -67,16 +67,49 @@ Results (`mix_clean.pt`, held-out test split, 1,213 images):
 
 The tumor-type model reaches 98.3% accuracy on its own held-out split of 723 images. Recall is 0.969 for glioma, 0.990 for meningioma and 0.992 for pituitary.
 
-"Not a brain MRI" check on images the model never saw (data/external/ood):
+The "not a brain MRI" verdict combines two checks:
+- **Feature check** (trust sidecar): the model's internal features are far from those of training MRIs.
+- **Colour check** (always on): more than 10% of pixels are clearly coloured, i.e. max(R,G,B) − min(R,G,B) > 30. Brain MRIs are grayscale. In the 8,077 training images and 1,505 PMRAM scans, the most colourful image reaches 4.5% (JPEG tinting), so the colour check flags none of them. The cut-off was chosen from those MRIs, not from the photos below.
 
-| set | flagged |
-|---|---|
-| chest X-rays (hf-vision/chest-xray-pneumonia, 300) | 299 / 300 |
-| charts (training plots, 26) | 26 / 26 |
-| noise (50) | 50 / 50 |
-| small photos (CIFAR-10 test, 32 px, 300) | **230 / 300**: 23% slip through |
+Results on images the model never saw (data/external/ood, `outputs/ood_check_colour.log`):
 
-The check is a filter, not a guarantee: tiny or blurry natural images can pass, and unusual real MRIs can be flagged.
+| set | feature check | colour check | either (verdict) |
+|---|---|---|---|
+| chest X-rays (hf-vision/chest-xray-pneumonia, 300) | 299 | 0 | 299 / 300 |
+| charts (training plots, 26) | 26 | 6 | 26 / 26 |
+| noise (50) | 50 | 0 | 50 / 50 |
+| small photos (CIFAR-10 test, 32 px, 300) | 230 | 256 | **291 / 300** |
+
+The check is a filter, not a guarantee. Grayscale or nearly gray photos can still pass (9 of 300 here), and unusual real MRIs can be flagged.
+
+## Tumor outline
+
+When the verdict is TUMOR and `checkpoints/seg_clean.pt` sits beside the main checkpoint, an outline model marks the tumor's pixels. The terminal app reports the area ("outline 1.5% of image"), and `:cam` adds an outline panel. The web demo shows the outline in red. The area is a share of the image, not mm², because the pixel size of an uploaded image is unknown.
+
+The model (`brain_tumor/segment.py`) is a U-Net with a pretrained ResNet-18 encoder, at 256 × 256. It was trained on the figshare dataset of Cheng et al. (CC BY 4.0): 3,064 T1 contrast-enhanced slices from 233 patients, each with a hand-drawn tumor mask. The data came from the Hugging Face mirror `MedOtter/Figshare_Brain_Tumor`, because figshare refuses automated downloads. Splits use the dataset's patient-level folds, so no patient is in two splits:
+- **Test:** fold 1, 45 patients and 542 slices, never used for training or tuning.
+- **Validation:** fold 2, used for early stopping and to pick the mask threshold.
+- **Training:** folds 3–5.
+
+```bash
+python scripts/import_figshare_masks.py D:/OpenBrainData/figshare_hf D:/OpenBrainData/figshare_seg
+python -m brain_tumor.segment --data D:/OpenBrainData/figshare_seg --out checkpoints/seg_clean.pt
+```
+
+Results on the 45 held-out patients (`checkpoints/seg_clean_report.json`). Dice is the overlap with the hand-drawn mask (1 = perfect). "Found" means Dice ≥ 0.1.
+
+| | slices | Dice mean | Dice median | found |
+|---|---|---|---|---|
+| all | 542 | 0.80 | 0.89 | 96.1% |
+| meningioma | 112 | 0.90 | 0.93 | 99.1% |
+| pituitary | 185 | 0.88 | 0.92 | 98.9% |
+| glioma | 245 | 0.69 | 0.81 | 92.7% |
+
+Limits:
+- **Unchecked beyond figshare.** The outline has been tested only on figshare slices: one MRI sequence (T1 with contrast) from two hospitals. PMRAM and Br35H have no masks, so its accuracy elsewhere is unknown.
+- **Never trained on healthy scans.** It runs only after a TUMOR verdict, so a wrong TUMOR verdict still gets an outline.
+- **Size is measured at 256 px.** Dice is computed at the model's 256 × 256 input size, and very small tumors lose detail there.
+- **The other models' tests are not clean here.** The tumor / no-tumor and tumor-type models were trained on figshare images too, possibly from these test patients (the Kaggle copies carry no patient IDs). Only the outline model's test is patient-clean.
 
 ## External test: PMRAM
 

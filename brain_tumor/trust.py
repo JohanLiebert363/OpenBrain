@@ -104,9 +104,31 @@ def fit_ood(train_feats, train_labels, val_feats, quantile=DEFAULT_QUANTILE, shr
 
 # --- the verdict -----------------------------------------------------------
 
-def verdict(prob, threshold, ood, low=UNSURE_LOW, high=UNSURE_HIGH):
-    """'not_mri', 'unsure', 'tumor' or 'no_tumor' for a calibrated P(tumor)."""
-    if ood:
+# Colour check. Brain MRIs are grayscale: of 9,582 training and PMRAM scans
+# the most colourful had 4.5% of pixels with chroma > 30 (JPEG tinting).
+# Photos usually have far more (median 38%), so an image above 10% is
+# called "not a brain MRI" whatever the model says.
+CHROMA_MIN = 30
+COLOUR_MAX = 0.10
+
+
+def colour_fraction(img, max_side=512):
+    """Fraction of pixels whose max(R,G,B) - min(R,G,B) exceeds CHROMA_MIN.
+    0.0 for single-channel images. Large images are shrunk first (speed)."""
+    if img.mode not in ("RGB", "RGBA", "P", "CMYK", "YCbCr", "LAB", "HSV", "PA"):
+        return 0.0
+    small = img.convert("RGB")
+    if max(small.size) > max_side:
+        small = small.copy()
+        small.thumbnail((max_side, max_side))
+    a = np.asarray(small, dtype=np.int16)
+    return float(((a.max(axis=2) - a.min(axis=2)) > CHROMA_MIN).mean())
+
+
+def verdict(prob, threshold, ood, low=UNSURE_LOW, high=UNSURE_HIGH, colourful=False):
+    """'not_mri', 'unsure', 'tumor' or 'no_tumor' for a calibrated P(tumor).
+    ood: the feature check failed; colourful: the colour check failed."""
+    if ood or colourful:
         return "not_mri"
     if low < prob < high:
         return "unsure"

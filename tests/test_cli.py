@@ -454,3 +454,34 @@ def test_shell_cam_opens_overlay(ckpt_dir, scans, tmp_path, monkeypatch):
     assert "scan an image first" in out
     assert len(opened) == 1 and opened[0].endswith("s1_cam.png")
     assert os.path.exists(opened[0])
+
+
+def test_render_outline_area():
+    con = _console()
+    row = {**_vrow("tumor", 0.99, "glioma"), "tumor_area_pct": 2.345}
+    cli.render_rows(con, [row])
+    assert "outline 2.3% of image" in _out(con)
+
+
+def test_csv_has_outline_area_not_mask(tmp_path):
+    import csv as _csv
+    import numpy as np
+    row = {**_vrow("tumor", 0.99), "tumor_area_pct": 1.5,
+           "tumor_mask": np.ones((4, 4), bool)}
+    out = tmp_path / "r.csv"
+    cli.write_csv([row], str(out))
+    rec = next(_csv.DictReader(open(out)))
+    assert rec["tumor_area_pct"] == "1.5" and "tumor_mask" not in rec
+
+
+def test_save_cam_with_outline_panel(ckpt_dir, scans, tmp_path):
+    import numpy as np
+    tm = load_trained(str(ckpt_dir / "raw.pt"), "cpu")
+    path = str(scans / "s0.png")
+    out = tmp_path / "c.png"
+    from brain_tumor.data import load_grayscale
+    w, h = load_grayscale(path).size
+    mask = np.zeros((h, w), bool)
+    mask[h // 3:h // 2, w // 3:w // 2] = True
+    cli.save_cam(tm, path, str(out), standardize=False, mask=mask)
+    assert out.exists() and out.stat().st_size > 0

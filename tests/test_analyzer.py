@@ -114,3 +114,54 @@ def test_analyze_gray_equals_analyze_path(tmp_path, img_path):
     b = an.analyze_gray(load_grayscale(img_path))
     assert a["tumor_prob"] == pytest.approx(b["tumor_prob"], abs=1e-6)
     assert a["preprocess"] == "cropped"
+
+
+def _colour_photo(tmp_path):
+    p = tmp_path / "photo.png"
+    img = Image.new("RGB", (120, 100), (30, 140, 60))
+    img.paste((220, 180, 20), (0, 0, 60, 100))
+    img.save(p)
+    return str(p)
+
+
+def test_colourful_image_is_not_mri_even_without_trust(tmp_path):
+    ck = _ckpt(tmp_path / "m.pt")
+    r = Analyzer.from_checkpoint(ck, device="cpu", subtype_path=None).analyze_path(
+        _colour_photo(tmp_path))
+    assert r["verdict"] == "not_mri"
+    assert r["colour_fraction"] > 0.9
+
+
+def test_grayscale_scan_keeps_its_verdict(tmp_path, img_path):
+    ck = _ckpt(tmp_path / "m.pt")
+    r = Analyzer.from_checkpoint(ck, device="cpu", subtype_path=None).analyze_path(img_path)
+    assert r["colour_fraction"] == 0.0
+    assert r["verdict"] == r["prediction"]
+
+
+def _seg_ckpt(path, threshold=-1.0):
+    """Untrained outline model; threshold -1 marks every pixel as tumor."""
+    from brain_tumor.segment import build_unet
+    torch.save({"model_state": build_unet(pretrained=False).state_dict(),
+                "config": {"task": "segment", "size": 64, "threshold": threshold}}, path)
+    return str(path)
+
+
+def test_outline_only_for_tumor_verdict(tmp_path, img_path):
+    ck = _ckpt(tmp_path / "m.pt")
+    an = Analyzer.from_checkpoint(ck, device="cpu", subtype_path=None,
+                                  seg_path=_seg_ckpt(tmp_path / "s.pt"))
+    yes = an.analyze_path(img_path, threshold=0.0)
+    assert yes["verdict"] == "tumor"
+    w, h = load_grayscale(img_path).size
+    assert yes["tumor_mask"].shape == (h, w)
+    assert yes["tumor_area_pct"] == pytest.approx(100.0)
+    no = an.analyze_path(img_path, threshold=1.0)
+    assert no["tumor_mask"] is None and no["tumor_area_pct"] is None
+
+
+def test_outline_auto_found_next_to_checkpoint(tmp_path):
+    ck = _ckpt(tmp_path / "m.pt")
+    _seg_ckpt(tmp_path / "seg_clean.pt")
+    assert Analyzer.from_checkpoint(ck, device="cpu").seg is not None
+    assert Analyzer.from_checkpoint(ck, device="cpu", seg_path=None).seg is None

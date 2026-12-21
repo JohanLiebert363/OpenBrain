@@ -82,3 +82,24 @@ def test_logits_and_features_shapes(tmp_path):
     assert logits.shape == (3, 2) and feats.shape == (3, 512)
     probs = torch.softmax(tm.model(x), 1)[:, 1].detach().numpy()
     assert np.allclose(trust.calibrated_prob(logits, 1.0), probs, atol=1e-5)
+
+
+def test_colour_fraction_gray_and_rgb():
+    from PIL import Image
+    gray = Image.new("L", (50, 50), 120)
+    assert trust.colour_fraction(gray) == 0.0
+    assert trust.colour_fraction(gray.convert("RGB")) == 0.0  # gray stored as RGB
+    img = Image.new("RGB", (100, 100), (90, 90, 90))
+    img.paste((200, 40, 40), (0, 0, 100, 25))  # a quarter clearly red
+    assert trust.colour_fraction(img) == pytest.approx(0.25, abs=0.02)
+
+
+def test_colour_fraction_ignores_faint_jpeg_tint():
+    from PIL import Image
+    img = Image.new("RGB", (64, 64), (100, 104, 98))  # chroma 6: compression noise
+    assert trust.colour_fraction(img) == 0.0
+
+
+def test_verdict_colourful_is_not_mri():
+    assert trust.verdict(0.99, 0.5, False, colourful=True) == "not_mri"
+    assert trust.verdict(0.99, 0.5, False, colourful=False) == "tumor"

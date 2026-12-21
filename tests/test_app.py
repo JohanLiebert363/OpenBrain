@@ -142,3 +142,34 @@ def test_analyze_reports_verdict_with_analyzer(tmp_path):
 def test_main_checkpoint_defaults_to_resolved(monkeypatch):
     p = build_parser()
     assert p.parse_args([]).checkpoint is None
+
+
+def test_analyze_flags_colour_photo_as_not_mri(tmp_path):
+    from PIL import Image
+    from brain_tumor.analyzer import Analyzer
+    import torch
+    from brain_tumor.model import build_model
+    ck = tmp_path / "m.pt"
+    torch.save({"model_state": build_model(pretrained=False).state_dict(), "test_items": [],
+                "train_items": [], "config": {"threshold": 0.5}}, ck)
+    an = Analyzer.from_checkpoint(str(ck), device="cpu", subtype_path=None)
+    photo = Image.new("RGB", (120, 100), (30, 140, 60))
+    r = analyze(an, photo)
+    assert r["verdict"] == "not_mri"
+
+
+def test_analyze_returns_outline_image_for_tumor(tmp_path):
+    from brain_tumor.analyzer import Analyzer
+    from brain_tumor.segment import build_unet
+    ck, sp = tmp_path / "m.pt", tmp_path / "s.pt"
+    torch.save({"model_state": build_model(pretrained=False).state_dict(), "test_items": [],
+                "train_items": [], "config": {"threshold": 0.0}}, ck)  # always tumor
+    torch.save({"model_state": build_unet(pretrained=False).state_dict(),
+                "config": {"task": "segment", "size": 64, "threshold": -1.0}}, sp)
+    an = Analyzer.from_checkpoint(str(ck), device="cpu", subtype_path=None, seg_path=str(sp))
+    r = analyze(an, make_image(0, size=(90, 80)))
+    assert r["verdict"] == "tumor"
+    assert r["outline"].dtype == np.uint8 and r["outline"].shape[2] == 3
+    assert r["outline"].shape[:2] == r["tumor_mask"].shape
+    an.seg = None
+    assert analyze(an, make_image(0, size=(90, 80)))["outline"] is None

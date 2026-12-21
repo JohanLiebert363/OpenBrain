@@ -14,8 +14,9 @@ from PIL import Image
 
 from brain_tumor.data import build_transforms, load_grayscale, resize_for_display
 from brain_tumor.gradcam import grad_cam
+from brain_tumor import trust as T
 from brain_tumor.analyzer import Analyzer
-from brain_tumor.inference import load_trained, needs_standardize
+from brain_tumor.inference import needs_standardize
 from brain_tumor.predict import DISCLAIMER
 
 EXTRA_HINT = "pip install -r requirements-extra.txt"
@@ -45,6 +46,16 @@ def _colorize(base_gray, cam, alpha=OVERLAY_ALPHA):
     return np.clip(np.rint(out * 255.0), 0, 255).astype(np.uint8)
 
 
+def _draw_outline(gray, mask):
+    """Original grayscale image as RGB with the mask's border in red."""
+    from scipy.ndimage import binary_dilation, binary_erosion
+    rgb = np.asarray(gray.convert("RGB")).copy()
+    edge = mask & ~binary_erosion(mask, iterations=1, border_value=0)
+    edge = binary_dilation(edge, iterations=max(1, min(mask.shape) // 256))
+    rgb[edge] = (255, 40, 40)
+    return rgb
+
+
 def analyze(model, pil_image):
     """Verdict, P(tumor) and a Grad-CAM overlay for one image.
 
@@ -53,8 +64,10 @@ def analyze(model, pil_image):
     inference.TrainedModel (then cropped only if its checkpoint was trained
     on cropped images). `pil_image` is a PIL image of any mode or an array.
     Returns the Analyzer result plus "prob" (= tumor_prob), "label" (the
-    thresholded class) and "overlay": uint8 (224, 224, 3), the image the
-    model sees with the tumor-class heatmap blended on top.
+    thresholded class), "overlay": uint8 (224, 224, 3), the image the
+    model sees with the tumor-class heatmap blended on top, and "outline":
+    the original image with the outline model's tumor border in red (None
+    unless the verdict is tumor and an outline model is loaded).
     """
     if pil_image is None:
         raise ValueError("no image given; upload an MRI slice")
@@ -63,12 +76,14 @@ def analyze(model, pil_image):
     an = model if isinstance(model, Analyzer) else Analyzer(model, needs_standardize(model.ckpt))
     tm = an.tm
     gray = _to_grayscale(pil_image)
-    r = an.analyze_gray(gray)
+    r = an.analyze_gray(gray, colour=T.colour_fraction(pil_image))
     img, _ = an.prepare(gray)
     tensor = build_transforms(False, resize=tm.resize)(img).to(tm.device)
     cam = grad_cam(tm.model, tensor, target_class=1)
     overlay = _colorize(resize_for_display(img, tm.resize), cam)
-    return {**r, "prob": r["tumor_prob"], "label": r["prediction"], "overlay": overlay}
+    outline = _draw_outline(gray, r["tumor_mask"]) if r["tumor_mask"] is not None else None
+    return {**r, "prob": r["tumor_prob"], "label": r["prediction"], "overlay": overlay,
+            "outline": outline}
 
 
 VERDICT_TEXT = {"tumor": "TUMOR", "no_tumor": "NO TUMOR", "unsure": "UNSURE",
@@ -103,9 +118,12 @@ def build_demo(model):
                  + f", threshold {r['threshold']:.3f}"]
         if r["subtype"]:
             lines.append(f"Likely tumor type: {r['subtype']} ({r['subtype_prob']:.2f})")
+        if r["tumor_area_pct"] is not None:
+            lines.append(f"Tumor outline: {r['tumor_area_pct']:.1f}% of the image "
+                         "(an estimate, not a measurement)")
         lines.append(f"Input: {r['preprocess']}")
         summary = "\n".join(lines) + f"\n\n{DISCLAIMER}"
-        return summary, r["overlay"]
+        return summary, r["overlay"], r["outline"]
 
     with gr.Blocks(title="Brain MRI tumor classifier (research demo)") as demo:
         gr.Markdown(f"# Brain MRI tumor classifier: research demo\n\n"
@@ -116,8 +134,9 @@ def build_demo(model):
         with gr.Row():
             inp = gr.Image(type="pil", label="MRI slice")
             overlay = gr.Image(type="numpy", label="Grad-CAM (tumor class)")
-        result = gr.Textbox(label="Result (not a diagnosis)", lines=5)
-        gr.Button("Analyze").click(run, inputs=inp, outputs=[result, overlay])
+            outline = gr.Image(type="numpy", label="Tumor outline (when TUMOR)")
+        result = gr.Textbox(label="Result (not a diagnosis)", lines=6)
+        gr.Button("Analyze").click(run, inputs=inp, outputs=[result, overlay, outline])
         gr.Markdown(f"**{DISCLAIMER}**")
     return demo
 
