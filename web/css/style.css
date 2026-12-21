@@ -50,10 +50,14 @@ main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); g
 .button, .views button, .sample-row button {
   font: inherit; cursor: pointer; border-radius: 3px;
 }
-.button { display: inline-block; background: var(--lightbox); color: var(--ink); padding: 10px 20px; font-weight: 650; }
+.button { display: inline-block; border: 0; background: var(--lightbox); color: var(--ink); padding: 10px 20px; font-weight: 650; }
 .button:hover { background: #fff; }
 
-.views { display: flex; gap: 0; margin-top: 12px; border: 1px solid var(--rule); border-radius: 3px; width: fit-content; overflow: hidden; flex-wrap: wrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+.open { font: inherit; cursor: pointer; background: var(--ink); color: #fff; padding: 8px 16px; border: 0; border-radius: 3px; font-weight: 650; }
+.open:hover { background: #2c3d4d; }
+.views { display: flex; gap: 0; border: 1px solid var(--rule); border-radius: 3px; width: fit-content; overflow: hidden; flex-wrap: wrap; }
 .views button { background: transparent; border: 0; padding: 8px 14px; color: var(--muted); border-radius: 0; }
 .views button + button { border-left: 1px solid var(--rule); }
 .views button[aria-checked="true"] { background: var(--ink); color: #fff; }

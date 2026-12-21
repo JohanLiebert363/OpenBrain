@@ -57,6 +57,18 @@ export async function decodePng16Gray(buf) {
 // -> {gray, colour, rgba (for display), w, h, note}
 export async function decodeFile(file) {
   const buf = await file.arrayBuffer();
+  const name = (file.name || "").toLowerCase();
+  const head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 132));
+  const isDicom = name.endsWith(".dcm") || name.endsWith(".dicom")
+    || (head.length >= 132 && String.fromCharCode(...head.subarray(128, 132)) === "DICM");
+  if (isDicom) {
+    throw new Error("This is a DICOM file (.dcm), which this demo cannot read yet. "
+      + "Open the scan in a DICOM viewer, pick one slice and export it as PNG or JPG, then open that file here.");
+  }
+  if (name.endsWith(".heic") || name.endsWith(".heif")) {
+    throw new Error("HEIC photos (the iPhone default) cannot be read by most browsers. "
+      + "Convert the photo to JPG first, or take a screenshot of the slice and open that.");
+  }
   const g16 = await decodePng16Gray(buf);
   if (g16) {
     const rgba = new Uint8ClampedArray(g16.w * g16.h * 4);
@@ -67,7 +79,7 @@ export async function decodeFile(file) {
   try {
     bmp = await createImageBitmap(new Blob([buf]), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   } catch {
-    throw new Error("This file could not be read as an image. Use a PNG or JPG of one MRI slice.");
+    throw new Error(`“${file.name || "This file"}” could not be read as an image. Use a PNG or JPG of one MRI slice.`);
   }
   const { width: w, height: h } = bmp;
   const canvas = new OffscreenCanvas(w, h);

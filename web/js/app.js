@@ -1,16 +1,11 @@
-// Page logic: load the models once (kept in the browser's cache), read the
-// chosen image, run the pipeline and show the result. Nothing is uploaded.
-import * as P from "./pipeline.js";
+// Page logic: the models load and run in a background worker (js/worker.js),
+// kept in the browser's cache; this file reads the chosen image and shows the
+// result. Nothing is uploaded.
 import { decodeFile } from "./decode.js";
 import { grayToImageData, camOverlay, outlineImage, paint } from "./render.js";
 
-const ORT_VERSION = "1.31.1";
-const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-const MODEL_FILES = ["classifier", "subtype", "seg"];
-const CACHE = "openbrain-models-v1";
-
 const $ = (id) => document.getElementById(id);
-const state = { ort: null, sessions: null, meta: null, current: null, view: "original", busy: false };
+const state = { worker: null, ready: false, meta: null, current: null, view: "original", busy: false, pending: null, nextId: 1 };
 
 const VERDICTS = {
   tumor: { title: "Tumor", text: "The model sees signs of a tumor in this slice." },
@@ -20,54 +15,50 @@ const VERDICTS = {
 };
 
 // ------------------------------------------------------------ loading
-async function fetchWithProgress(url, onBytes) {
-  const cache = "caches" in self ? await caches.open(CACHE).catch(() => null) : null;
-  const hit = cache && (await cache.match(url));
-  if (hit) { const b = await hit.arrayBuffer(); onBytes(b.byteLength, b.byteLength); return b; }
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Could not download ${url} (HTTP ${res.status}).`);
-  const total = Number(res.headers.get("content-length")) || 0;
-  const reader = res.body.getReader();
-  const parts = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value); got += value.length; onBytes(got, total);
-  }
-  const buf = await new Blob(parts).arrayBuffer();
-  if (cache) cache.put(url, new Response(buf.slice(0))).catch(() => {});
-  return buf;
-}
-
-async function loadModels() {
+function loadModels() {
   const status = $("status-text"), bar = $("load-progress");
-  try {
-    state.ort = await import(ORT_BASE + "ort.wasm.min.mjs");
-    state.ort.env.wasm.wasmPaths = ORT_BASE;
-    state.ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-    state.meta = await (await fetch("models/meta.json")).json();
-    const progress = {};
-    const update = () => {
-      const got = Object.values(progress).reduce((a, p) => a + p[0], 0);
-      const total = Object.values(progress).reduce((a, p) => a + (p[1] || 0), 0);
-      if (total) { bar.value = got / total; status.textContent = `Loading the models: ${(got / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB. This happens once; later visits use the copy in your browser.`; }
-    };
-    const bufs = await Promise.all(MODEL_FILES.map((k) =>
-      fetchWithProgress(`models/${k}.onnx`, (g, t) => { progress[k] = [g, t]; update(); })));
-    status.textContent = "Starting the models…";
-    state.sessions = {};
-    for (let i = 0; i < MODEL_FILES.length; i++) {
-      state.sessions[MODEL_FILES[i]] = await state.ort.InferenceSession.create(bufs[i], { executionProviders: ["wasm"] });
-    }
-    $("status").hidden = true;
-    if (state.pending) { const f = state.pending; state.pending = null; run(f); }
-    else showIdle();
-  } catch (e) {
+  const fail = (msg) => {
+    $("status").hidden = false;
     $("status").classList.add("error");
     bar.hidden = true;
-    status.textContent = `The models could not be loaded: ${e.message} Reload the page to try again.`;
+    status.textContent = `The models could not be loaded: ${msg} Reload the page to try again.`;
+  };
+  try {
+    state.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  } catch (e) {
+    fail("this browser cannot run the background worker it needs (try a current Chrome, Edge, Firefox or Safari).");
+    return;
   }
+  state.worker.onerror = (e) => { if (!state.ready) fail(e.message || "the worker stopped."); };
+  state.worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "progress" && m.total) {
+      bar.value = m.got / m.total;
+      status.textContent = `Loading the models: ${(m.got / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB. This happens once; later visits use the copy in your browser.`;
+    } else if (m.type === "starting") {
+      status.textContent = "Starting the models…";
+    } else if (m.type === "ready") {
+      state.ready = true;
+      state.meta = m.meta;
+      $("status").hidden = true;
+      if (state.pending) { const f = state.pending; state.pending = null; run(f); } else showIdle();
+    } else if (m.type === "error" && m.during === "load") {
+      fail(m.message);
+    } else if ((m.type === "result" || m.type === "error") && state.waiting && state.waiting.id === m.id) {
+      const w = state.waiting;
+      state.waiting = null;
+      if (m.type === "result") w.resolve(m.res); else w.reject(new Error(m.message));
+    }
+  };
+  state.worker.postMessage({ type: "load", base: new URL(".", location.href).href });
+}
+
+function analyzeInWorker(gray, colour) {
+  return new Promise((resolve, reject) => {
+    const id = state.nextId++;
+    state.waiting = { id, resolve, reject };
+    state.worker.postMessage({ type: "analyze", id, gray, colour });
+  });
 }
 
 function showIdle() {
@@ -80,25 +71,34 @@ function showIdle() {
 
 // ------------------------------------------------------------ analysis
 async function run(file) {
-  if (!state.sessions) {
+  if (!state.ready) {
     state.pending = file;
+    $("status").hidden = false;
     $("status-text").textContent = "Your image will be analyzed as soon as the models are loaded.";
     return;
   }
-  if (state.busy) return;
+  if (state.busy) { state.pending = file; return; }
   state.busy = true;
   $("busy").hidden = false;
   $("busy-text").textContent = "Analyzing…";
   try {
     const dec = await decodeFile(file);
-    await new Promise((r) => setTimeout(r, 0)); // let the overlay paint
-    const res = await P.analyze(state.ort, state.sessions, state.meta, dec.gray, dec.colour);
+    if (dec.w * dec.h > 4e6) $("busy-text").textContent = `Analyzing a large image (${dec.w} × ${dec.h}). This can take several seconds…`;
+    const gray = { w: dec.gray.w, h: dec.gray.h, data: dec.gray.data.slice() };
+    const res = await analyzeInWorker(gray, dec.colour);
     state.current = { file, dec, res };
     if (state.view === "outline" && !res.tumor_mask) state.view = "original";
+    $("open-another").hidden = false;
     showResult();
   } catch (e) {
     state.current = null;
     $("result").hidden = true;
+    $("views").hidden = true;
+    $("view-note").hidden = true;
+    $("canvas").hidden = true;
+    $("drop").hidden = false;
+    for (const c of ["c-tl", "c-tr", "c-bl", "c-br"]) $(c).textContent = "";
+    $("open-another").hidden = true;
     $("status").hidden = false;
     $("status").classList.add("error");
     $("load-progress").hidden = true;
@@ -106,6 +106,7 @@ async function run(file) {
   } finally {
     state.busy = false;
     $("busy").hidden = true;
+    if (state.pending) { const f = state.pending; state.pending = null; run(f); }
   }
 }
 
@@ -190,6 +191,7 @@ function pick(files) {
 }
 
 $("file").addEventListener("change", (e) => { pick(e.target.files); e.target.value = ""; });
+for (const b of document.querySelectorAll("[data-open]")) b.addEventListener("click", () => $("file").click());
 const viewer = $("viewer");
 viewer.addEventListener("dragover", (e) => { e.preventDefault(); viewer.classList.add("dragging"); });
 viewer.addEventListener("dragleave", () => viewer.classList.remove("dragging"));

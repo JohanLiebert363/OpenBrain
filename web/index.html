@@ -20,9 +20,8 @@
       <canvas id="canvas" hidden aria-label="Image view"></canvas>
       <div class="drop" id="drop">
         <p class="drop-title">Drop an MRI slice here</p>
-        <p class="drop-sub">PNG or JPG, one 2-D slice. You can also paste an image.</p>
-        <label class="button" for="file">Choose a file</label>
-        <input id="file" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden>
+        <p class="drop-sub">One 2-D slice as PNG, JPG or another image file. You can also paste an image.</p>
+        <button type="button" class="button" data-open>Choose a file</button>
       </div>
       <p class="corner tl" id="c-tl"></p>
       <p class="corner tr" id="c-tr"></p>
@@ -30,11 +29,15 @@
       <p class="corner br" id="c-br"></p>
       <div class="busy" id="busy" hidden><p id="busy-text">Analyzing…</p></div>
     </div>
-    <div class="views" role="radiogroup" aria-label="View" id="views" hidden>
-      <button role="radio" aria-checked="true" data-view="original">Original</button>
-      <button role="radio" aria-checked="false" data-view="input">Model input</button>
-      <button role="radio" aria-checked="false" data-view="heatmap">Heatmap</button>
-      <button role="radio" aria-checked="false" data-view="outline">Tumor outline</button>
+    <input id="file" type="file" accept="image/*,.dcm,.dicom" class="visually-hidden" tabindex="-1" aria-hidden="true">
+    <div class="toolbar">
+      <button type="button" class="open" id="open-another" data-open hidden>Open another image</button>
+      <div class="views" role="radiogroup" aria-label="View" id="views" hidden>
+        <button role="radio" aria-checked="true" data-view="original">Original</button>
+        <button role="radio" aria-checked="false" data-view="input">Model input</button>
+        <button role="radio" aria-checked="false" data-view="heatmap">Heatmap</button>
+        <button role="radio" aria-checked="false" data-view="outline">Tumor outline</button>
+      </div>
     </div>
     <p class="view-note" id="view-note" hidden></p>
 
