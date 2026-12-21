@@ -187,7 +187,7 @@ def test_cmd_scan_folder_table_csv_and_disclaimer(ckpt_dir, scans, tmp_path):
     out = _out(con)
     assert "s0.png" in out and "s2.png" in out
     assert "Not a medical device" in out
-    assert "of 3" in out
+    assert "3 images" in out
     with open(out_csv, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 3
@@ -318,7 +318,7 @@ def _shell(ckpt_dir, answers, cwd):
 def test_shell_bare_filename_found_elsewhere(ckpt_dir, scans, tmp_path):
     out = _shell(ckpt_dir, ["s1.png", "q"], tmp_path)
     assert "found" in out and "s1.png" in out
-    assert "predicted" in out
+    assert "TUMOR" in out
 
 
 def test_shell_ambiguous_filename_lists_matches(ckpt_dir, scans, tmp_path):
@@ -326,7 +326,7 @@ def test_shell_ambiguous_filename_lists_matches(ckpt_dir, scans, tmp_path):
     make_image(9).save(tmp_path / "more" / "s1.png")
     out = _shell(ckpt_dir, ["s1.png", "q"], tmp_path)
     assert "2 files named" in out
-    assert "predicted" not in out
+    assert "TUMOR" not in out
 
 
 def test_shell_ls_and_cd(ckpt_dir, scans, tmp_path):
@@ -351,4 +351,50 @@ def test_shell_pick_ambiguous_match_by_number(ckpt_dir, scans, tmp_path):
     (tmp_path / "more").mkdir()
     make_image(9).save(tmp_path / "more" / "s1.png")
     out = _shell(ckpt_dir, ["s1.png", "2", "q"], tmp_path)
-    assert "predicted" in out
+    assert "TUMOR" in out
+
+
+# --- clearer verdicts and extension-less names -----------------------------
+
+def _rows(*probs):
+    return [{"path": f"img{i}.png", "tumor_prob": p, "threshold": 0.5,
+             "prediction": "tumor" if p >= 0.5 else "no_tumor", "preprocess": "raw"}
+            for i, p in enumerate(probs)]
+
+
+def test_verdict_single_image_no_tumor():
+    con = _console()
+    cli.render_rows(con, _rows(0.01))
+    out = _out(con)
+    assert "NO TUMOR" in out
+    assert "predicted" not in out
+
+
+def test_verdict_single_image_tumor():
+    con = _console()
+    cli.render_rows(con, _rows(0.97))
+    out = _out(con)
+    assert "TUMOR" in out and "NO TUMOR" not in out
+
+
+def test_verdict_many_images_counts():
+    con = _console()
+    cli.render_rows(con, _rows(0.9, 0.1, 0.2))
+    out = _out(con)
+    assert "1 flagged as tumor" in out
+    assert "2 no tumor" in out
+    assert "3 images" in out
+
+
+def test_find_by_name_without_extension(tmp_path):
+    (tmp_path / "d").mkdir()
+    make_image(0).save(tmp_path / "d" / "te_Te-gl_0010.jpg")
+    make_image(1).save(tmp_path / "d" / "te_Te-gl_00100.jpg")
+    found = cli.find_by_name("te_Te-gl_0010", str(tmp_path))
+    assert [os.path.basename(p) for p in found] == ["te_Te-gl_0010.jpg"]
+    assert cli.find_by_name("TE_TE-GL_0010", str(tmp_path)) == found
+
+
+def test_find_by_name_without_extension_ignores_non_images(tmp_path):
+    (tmp_path / "notes.txt").write_text("x")
+    assert cli.find_by_name("notes", str(tmp_path)) == []

@@ -203,8 +203,18 @@ def render_rows(console, rows, root=None):
                   r["preprocess"])
     console.print(t)
     n = sum(r["prediction"] == "tumor" for r in rows)
-    console.print(f"[bold]{n}[/] of {len(rows)} predicted [red]tumor[/], "
-                  f"[bold]{len(rows) - n}[/] [green]no_tumor[/]")
+    if len(rows) == 1:
+        r = rows[0]
+        if n:
+            verdict = Text(f" -> TUMOR  (P(tumor) {r['tumor_prob']:.3f}) ", style="bold white on red")
+        else:
+            verdict = Text(f" -> NO TUMOR  (P(tumor) {r['tumor_prob']:.3f}) ",
+                           style="bold black on green")
+        console.print(verdict)
+    else:
+        console.print(Text.assemble((f"{n} flagged as tumor", "bold red"), "   ",
+                                    (f"{len(rows) - n} no tumor", "bold green"), "   ",
+                                    (f"({len(rows)} images)", "dim")))
 
 
 def render_models(console, infos):
@@ -267,13 +277,24 @@ class _Session:
 
 
 def find_by_name(name, root="."):
-    """Files under `root` whose name equals `name` (case-insensitive), sorted;
+    """Files under `root` named `name` (case-insensitive; without an image
+    extension, any image extension matches), sorted;
     hidden folders and virtualenv / cache folders are skipped."""
     target = name.lower()
+    # no image extension given: match "<name>.<any image extension>" too
+    stem_only = os.path.splitext(target)[1] not in IMAGE_EXTS
+
+    def match(f):
+        f = f.lower()
+        if f == target:
+            return True
+        stem, ext = os.path.splitext(f)
+        return stem_only and stem == target and ext in IMAGE_EXTS
+
     hits = []
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
-        hits.extend(os.path.join(dirpath, f) for f in files if f.lower() == target)
+        hits.extend(os.path.join(dirpath, f) for f in files if match(f))
     return sorted(hits)
 
 
