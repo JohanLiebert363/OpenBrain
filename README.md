@@ -131,7 +131,41 @@ The thresholds were set from the distances between real images in the 253-image 
 
 The earlier exact-hash-only split let 2–3 test images keep a near-copy in the training set. Results from checkpoints made before this change are therefore not comparable with new ones.
 
-Limitation: different slices from the same patient are not detected (the dataset has no patient IDs), and heavily cropped copies can escape both rules. Flat (constant) images are not grouped.
+Limitation: different slices from the same patient are not detected (the dataset has no patient IDs), and heavily cropped copies can escape both rules. Copies that differ in framing, borders or background can escape too: on the mixed dataset, brain cropping exposed 462 such pairs (see *Brain cropping and shortcut audit*). Flat (constant) images are not grouped.
+
+## Brain cropping and shortcut audit
+
+When tumor and no-tumor images come from different collections, a model can learn *which collection* an image came from (its size, borders, background, file encoding) instead of anything about the brain. Two tools address this.
+
+**Standardise** every image: crop to the head, pad to a square, resize, and save with one encoding. The originals are only read.
+
+```bash
+python -m brain_tumor.standardize --src data_mix --dst data_mix_clean
+```
+
+Per image: load as 8-bit grayscale; estimate the background from the image border (black or white); the head is everything that differs from it by more than an Otsu threshold, opened to cut thin text, largest region kept, thin scalp/skull lines within 8% of the image size taken back, holes filled, a safety band kept where pixels still differ from the background. Everything outside is set to black, the image is cropped to the head plus a 1% margin, padded to a centred square, resized to 224x224 and saved as RGB PNG (three equal channels, no metadata). If the head cannot be segmented, the whole image is used (`status=fallback`); unreadable files are `failed` and skipped. `data_mix_clean/manifest.csv` records source, class, label, status, original size/format/mode, background level, mask area and crop box per image. Outputs are named `<original name>.png`, so `x.jpg` and `x.png` cannot collide. No current source provides patient IDs (`patient_id` is empty).
+
+**Audit** a dataset for non-anatomical shortcuts:
+
+```bash
+python -m brain_tumor.audit --data_dir data_mix --json outputs/audit.json --md outputs/audit.md
+```
+
+It reports size, format and mode distributions and background/foreground statistics per source and class, duplicate groups, source/class association (Cramer's V), and *no-anatomy baselines*: a gradient-boosted classifier on one feature family at a time (file geometry, head box geometry, encoding, background), scored by 5-fold out-of-fold ROC AUC with duplicate groups kept in one fold, on all images and within each source that has both classes. An AUC near 0.5 means that family carries no label information. After resizing, file geometry is constant and scores exactly 0.5; that is flagged `(constant)` and is no evidence.
+
+**Per-source metrics** from evaluate's per-image CSV (sources are the folder after the class folder; one-class sources get recall only and are marked as giving no binary evidence):
+
+```bash
+python -m brain_tumor.source_eval --csv outputs/test_predictions.csv
+```
+
+**Mixed-data experiment (Dec 2026).** `data_mix` = the 7,023-image Kaggle "Brain Tumor MRI Dataset" mirror (figshare/SARTAJ tumors, Br35H no-tumor) + 801 Br35H tumor images + the original 253, 8,077 images. All 8,077 standardised with status `ok` (0 fallbacks, 0 failures); originals verified unchanged by SHA-256. Findings:
+- File geometry predicted the label at AUC 0.978 (0.985 within Br35H); file encoding at 0.981 (1.000 within Br35H). After standardising, geometry is constant and encoding within Br35H falls to 0.53 on the test split.
+- Signals that remain after standardising: head box geometry (0.88 overall, 0.81 within Br35H on the test split) and the head-in-square statistics the "background" family captures (0.91 / 0.77), plus foreground brightness (single-feature AUC 0.77 within Br35H). These may reflect view plane or MRI sequence differences between how the classes were collected; preprocessing cannot separate that from anatomy.
+- **Duplicate leakage in the old split.** The split stored in `checkpoints/mix_full.pt` was made with the raw-image duplicate check above. On the cropped images, 462 pairs that it had put in different splits turned out to be near duplicates (all 462 with the same label; 206 of them train/test, 235 train/val, 21 val/test): copies that differed only in framing, borders or background, which the raw-image check misses. `mix_full`'s test scores are therefore not leak-free. The comparison below uses a new split (`scripts/joint_split.py`) that groups images that are near duplicates in either the raw or the cropped version.
+- Same split, same settings, test 1,213 images: raw-image model accuracy 0.990, AUC 0.999, 5 tumors missed, 7 false alarms; cleaned-image model 0.988, 0.998, 9 missed, 6 false alarms (Wilson intervals overlap throughout). Within Br35H (453 images, both classes): AUC 0.999 vs 0.998. The raw model run on cleaned images misses 12 instead of 1 Br35H tumors, so it used cues that cleaning removes (or is hurt by the changed look). No independent external test set exists, so better generalisation is not shown.
+
+`scripts/` holds the one-off steps of the mixed-data experiment: `build_mix.py` (assemble `data_mix/<class>/<source>/`), `joint_split.py` (one split for raw and cleaned images, grouping images that are near duplicates in either version, then training on it) and `compare_models.py` (same evaluation for both models, per-source tables, no-anatomy baselines on the split, and the raw model run on the cleaned images).
 
 ## Comparing configurations
 

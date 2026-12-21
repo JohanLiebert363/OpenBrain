@@ -10,3 +10,8 @@ outputs/
 experiments/
 checkpoints/
 .claude/worktrees/
+data_big/
+data_external_test/
+runs/
+data_mix/
+data_mix_clean/

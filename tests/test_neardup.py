@@ -101,3 +101,26 @@ def test_images_sharing_only_a_coarse_average_hash_are_not_grouped(tmp_path):
     assert average_hash(str(a)) == average_hash(str(b))  # precondition
     groups = near_duplicate_groups([(str(a), 0), (str(b), 1)])
     assert len(groups) == 2
+
+
+def test_split_keeps_given_groups_together_even_when_images_differ(tmp_path):
+    # groups found elsewhere (e.g. on brain-cropped copies) must be honoured
+    # although these images are not near-duplicates of each other
+    from brain_tumor.data import split_dataset
+    items = _distinct(tmp_path, 40)
+    groups = [items[i:i + 4] for i in range(0, 40, 4)]
+    for seed in range(5):
+        train, val, test = split_dataset(items, 0.2, 0.2, seed, groups=groups)
+        where = {p: n for n, part in (("train", train), ("val", val), ("test", test))
+                 for p, _ in part}
+        for g in groups:
+            assert len({where[p] for p, _ in g}) == 1
+        assert sorted(train + val + test) == sorted(items)
+
+
+def test_split_rejects_groups_that_do_not_cover_the_items(tmp_path):
+    import pytest
+    from brain_tumor.data import split_dataset
+    items = _distinct(tmp_path, 10)
+    with pytest.raises(ValueError):
+        split_dataset(items, 0.2, 0.2, 0, groups=[items[:5]])

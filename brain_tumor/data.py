@@ -278,9 +278,13 @@ def _assign_groups(groups, val_frac, test_frac, rng):
     return out
 
 
-def split_dataset(items, val_frac, test_frac, seed):
+def split_dataset(items, val_frac, test_frac, seed, groups=None):
     """Split into (train, val, test), keeping exact and near duplicates together
     (see near_duplicate_groups).
+
+    `groups`, if given, replaces the near-duplicate grouping: a partition of
+    `items` (list of lists) whose groups are each kept in one split, e.g.
+    groups found on brain-cropped copies of the images.
 
     Stratified at group level (groups are binned by majority label), so each
     class is split by the given fractions. Deterministic for a given seed.
@@ -290,7 +294,14 @@ def split_dataset(items, val_frac, test_frac, seed):
             f"Invalid fractions: val_frac={val_frac}, test_frac={test_frac}; "
             "need val_frac >= 0, test_frac >= 0 and val_frac + test_frac < 1"
         )
-    groups = near_duplicate_groups(items)
+    if groups is None:
+        groups = near_duplicate_groups(items)
+    else:
+        groups = [[(p, l) for p, l in g] for g in groups]
+        flat = [it for g in groups for it in g]
+        if sorted(flat) != sorted((p, l) for p, l in items):
+            raise ValueError("groups must partition items exactly "
+                             f"({len(flat)} grouped vs {len(items)} items)")
     largest = max((len(g) for g in groups), default=0)
     if items and largest > max(10, 0.1 * len(items)):
         warnings.warn(f"largest near-duplicate group holds {largest} of "
