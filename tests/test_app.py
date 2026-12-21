@@ -114,3 +114,31 @@ def test_analyze_matches_file_pipeline_for_transparent_image(tmp_path):
     rgba.save(path)
     (file_prob,), _ = predict_items(tm, [(str(path), 0)])
     assert abs(analyze(tm, rgba)["prob"] - file_prob) < 1e-6
+
+
+def test_analyze_crops_for_cropped_checkpoint(tmp_path):
+    torch.manual_seed(0)
+    path = tmp_path / "clean.pt"
+    torch.save({"model_state": build_model(pretrained=False).state_dict(), "test_items": [],
+                "train_items": [("tumor/x/a.jpg.png", 1)], "config": {}}, path)
+    tm = load_trained(str(path), device="cpu")
+    r = analyze(tm, make_image(5, size=(120, 100)))
+    assert r["preprocess"] == "cropped"
+    _check(r, tm)
+
+
+def test_analyze_raw_checkpoint_not_cropped(tmp_path):
+    r = analyze(_tm(tmp_path), make_image(5))
+    assert r["preprocess"] == "raw"
+
+
+def test_analyze_reports_verdict_with_analyzer(tmp_path):
+    from brain_tumor.analyzer import Analyzer
+    tm = _tm(tmp_path)
+    r = analyze(Analyzer(tm, False), make_image(6))
+    assert r["verdict"] in ("tumor", "no_tumor")
+
+
+def test_main_checkpoint_defaults_to_resolved(monkeypatch):
+    p = build_parser()
+    assert p.parse_args([]).checkpoint is None

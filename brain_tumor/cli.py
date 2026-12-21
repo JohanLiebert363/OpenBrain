@@ -19,39 +19,21 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 from rich.table import Table
 from rich.text import Text
 
+from brain_tumor.analyzer import Analyzer
 from brain_tumor.data import build_transforms, load_grayscale
-from brain_tumor.inference import apply_threshold, load_trained, tumor_probs_batch
+from brain_tumor.inference import (IMAGE_EXTS, apply_threshold, load_trained,
+                                   needs_standardize, tumor_probs_batch)
 from brain_tumor.predict import CSV_COLUMNS, DISCLAIMER, collect_images
 from brain_tumor.standardize import standardize_image
 
 DEFAULT_DIR = "checkpoints"
 PREFERRED = ("mix_clean", "mix_raw_joint", "mix_full")
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp"}
-CLI_CSV_COLUMNS = CSV_COLUMNS[:-1] + ["preprocess", CSV_COLUMNS[-1]]
+CLI_CSV_COLUMNS = ["path", "tumor_prob", "raw_prob", "prediction", "verdict", "subtype",
+                   "subtype_prob", "threshold", "preprocess", "ood_distance", "disclaimer"]
 
 
 # --- checkpoints -----------------------------------------------------------
-
-def needs_standardize(ckpt):
-    """True when the checkpoint was trained on brain-cropped images: flagged in
-    its config, its training images came from a *_clean dataset folder, or
-    they carry the '<orig name>.png' double extension of `clean_relpath`."""
-    if ckpt.get("config", {}).get("standardized"):
-        return True
-    items = ckpt.get("train_items", [])[:50]
-    if not items:
-        return False
-    double_ext = 0
-    for path, _ in items:
-        parts = str(path).replace("\\", "/").split("/")
-        if any(p.endswith("_clean") for p in parts[:-1]):
-            return True
-        stem, ext = os.path.splitext(parts[-1])
-        if ext.lower() == ".png" and os.path.splitext(stem)[1].lower() in IMAGE_EXTS:
-            double_ext += 1
-    return double_ext == len(items)
-
 
 def _checkpoint_files(ckpt_dir):
     if not os.path.isdir(ckpt_dir):
@@ -110,23 +92,26 @@ def _load_input(path, standardize):
     return load_grayscale(path), "raw"
 
 
-def score_images(tm, paths, standardize, threshold=None, tta=False, on_step=None):
-    """One row per path: path, tumor_prob, prediction, threshold, preprocess."""
-    threshold = tm.threshold if threshold is None else float(threshold)
-    if not 0.0 <= threshold <= 1.0:
-        raise ValueError(f"threshold must be in [0, 1], got {threshold}")
-    tf = build_transforms(False, resize=tm.resize)
+def score_images(model, paths, standardize, threshold=None, tta=False, on_step=None):
+    """One result row per path (see Analyzer.analyze_gray), in order.
+    `model` is an Analyzer, or a TrainedModel (no calibration / type then)."""
+    an = model if isinstance(model, Analyzer) else Analyzer(model, standardize)
     rows = []
     for path in paths:
-        img, prep = _load_input(path, standardize)
-        x = tf(img).unsqueeze(0).to(tm.device)
-        prob = float(tumor_probs_batch(tm.model, x, tta)[0])
-        pred = apply_threshold([prob], threshold)[0]
-        rows.append({"path": path, "tumor_prob": prob, "prediction": tm.class_names[pred],
-                     "threshold": threshold, "preprocess": prep})
+        rows.append(an.analyze_path(path, threshold, tta))
         if on_step:
             on_step()
     return rows
+
+
+def open_file(path):
+    """Open a file in the system's default viewer."""
+    import subprocess
+    import sys
+    if sys.platform.startswith("win"):
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
 
 def save_cam(tm, path, out_path, standardize):
@@ -164,7 +149,7 @@ def write_csv(rows, out_csv):
     import csv
     os.makedirs(os.path.dirname(os.path.abspath(out_csv)), exist_ok=True)
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=CLI_CSV_COLUMNS)
+        w = csv.DictWriter(f, fieldnames=CLI_CSV_COLUMNS, restval="", extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow({**r, "tumor_prob": f"{r['tumor_prob']:.6f}", "disclaimer": DISCLAIMER})
@@ -183,38 +168,72 @@ def _disclaimer():
                  title="[yellow]Research use only", box=box.ROUNDED)
 
 
-def _model_line(name, tm, standardize):
-    return (f"[bold]model[/] {name}  [dim]({tm.arch}, threshold {tm.threshold:.2f}, "
-            f"{tm.device})[/]  brain crop: {'[green]on[/]' if standardize else '[dim]off[/]'}")
+def _onoff(flag):
+    return "[green]on[/]" if flag else "[dim]off[/]"
+
+
+def _model_line(name, tm, standardize, trust=None, subtype=None):
+    line = (f"[bold]model[/] {name}  [dim]({tm.arch}, threshold {tm.threshold:.2f}, "
+            f"{tm.device})[/]  brain crop: {_onoff(standardize)}")
+    if trust is not None or subtype is not None:
+        line += (f"  calibrated + MRI check: {_onoff(trust is not None)}"
+                 f"  tumor type: {_onoff(subtype is not None)}")
+    return line
+
+
+VERDICTS = {  # verdict -> (label, table style, banner style)
+    "tumor": ("TUMOR", "bold red", "bold white on red"),
+    "no_tumor": ("NO TUMOR", "bold green", "bold black on green"),
+    "unsure": ("UNSURE", "bold yellow", "bold black on yellow"),
+    "not_mri": ("NOT A BRAIN MRI?", "bold magenta", "bold white on magenta"),
+}
+
+
+def _verdict(r):
+    return r.get("verdict") or r["prediction"]
 
 
 def render_rows(console, rows, root=None):
+    with_type = any(r.get("subtype") for r in rows)
     t = Table(box=box.SIMPLE_HEAVY, header_style="bold cyan", expand=False)
     t.add_column("image", overflow="fold")
     t.add_column("P(tumor)", justify="right")
     t.add_column("", no_wrap=True)
-    t.add_column("prediction")
+    t.add_column("verdict")
+    if with_type:
+        t.add_column("tumor type")
     t.add_column("input", style="dim")
     for r in rows:
         name = os.path.relpath(r["path"], root) if root else os.path.basename(r["path"])
-        tumor = r["prediction"] == "tumor"
-        t.add_row(name, f"{r['tumor_prob']:.3f}", _prob_bar(r["tumor_prob"], r["threshold"]),
-                  Text(r["prediction"], style="bold red" if tumor else "bold green"),
-                  r["preprocess"])
+        label, style, _ = VERDICTS[_verdict(r)]
+        cells = [name, f"{r['tumor_prob']:.3f}", _prob_bar(r["tumor_prob"], r["threshold"]),
+                 Text(label, style=style)]
+        if with_type:
+            cells.append(f"{r['subtype']} ({r['subtype_prob']:.2f})" if r.get("subtype") else "")
+        t.add_row(*cells, r["preprocess"])
     console.print(t)
-    n = sum(r["prediction"] == "tumor" for r in rows)
     if len(rows) == 1:
         r = rows[0]
-        if n:
-            verdict = Text(f" -> TUMOR  (P(tumor) {r['tumor_prob']:.3f}) ", style="bold white on red")
-        else:
-            verdict = Text(f" -> NO TUMOR  (P(tumor) {r['tumor_prob']:.3f}) ",
-                           style="bold black on green")
-        console.print(verdict)
+        label, _, banner = VERDICTS[_verdict(r)]
+        extra = (f", likely {r['subtype']} ({r['subtype_prob']:.2f})"
+                 if r.get("subtype") else "")
+        console.print(Text(f" -> {label}  (P(tumor) {r['tumor_prob']:.3f}{extra}) ",
+                           style=banner))
+        if _verdict(r) == "not_mri":
+            console.print("[magenta]This image looks unlike the brain MRIs the model was "
+                          "trained on, so its answer would not mean much.[/]")
+        elif _verdict(r) == "unsure":
+            console.print("[yellow]The model is not confident either way.[/]")
     else:
-        console.print(Text.assemble((f"{n} flagged as tumor", "bold red"), "   ",
-                                    (f"{len(rows) - n} no tumor", "bold green"), "   ",
-                                    (f"({len(rows)} images)", "dim")))
+        counts = {v: sum(_verdict(r) == v for r in rows) for v in VERDICTS}
+        parts = [(f"{counts['tumor']} flagged as tumor", "bold red"), "   ",
+                 (f"{counts['no_tumor']} no tumor", "bold green")]
+        if counts["unsure"]:
+            parts += ["   ", (f"{counts['unsure']} unsure", "bold yellow")]
+        if counts["not_mri"]:
+            parts += ["   ", (f"{counts['not_mri']} not a brain MRI", "bold magenta")]
+        parts += ["   ", (f"({len(rows)} images)", "dim")]
+        console.print(Text.assemble(*parts))
 
 
 def render_models(console, infos):
@@ -249,11 +268,34 @@ class _Session:
     def load(self, name):
         path = resolve_checkpoint(name, self.args.dir)
         with self.console.status(f"loading {path} ..."):
-            self.tm = load_trained(path, self.args.device)
+            self.an = Analyzer.from_checkpoint(path, self.args.device, crop=self.args.crop)
+        self.tm = self.an.tm
         self.name = os.path.basename(path)[:-3]
-        self.standardize = (self.args.crop if self.args.crop is not None
-                            else needs_standardize(self.tm.ckpt))
-        self.console.print(_model_line(self.name, self.tm, self.standardize))
+        self.last_path = None
+        self.show()
+
+    @property
+    def standardize(self):
+        return self.an.standardize
+
+    @standardize.setter
+    def standardize(self, value):
+        self.an.standardize = value
+
+    def show(self):
+        self.console.print(_model_line(self.name, self.tm, self.standardize,
+                                       self.an.trust, self.an.subtype))
+
+    def cam(self, out_dir):
+        if not self.last_path:
+            self.console.print("[yellow]scan an image first[/], then type :cam")
+            return None
+        stem = os.path.splitext(os.path.basename(self.last_path))[0]
+        out = save_cam(self.tm, self.last_path, os.path.join(out_dir, stem + "_cam.png"),
+                       self.standardize)
+        self.console.print(f"heatmap saved to [bold]{out}[/] (opening it)")
+        open_file(out)
+        return out
 
     def scan(self, target):
         paths = collect_images(target)
@@ -261,9 +303,10 @@ class _Session:
         with Progress(TextColumn("[cyan]scoring"), BarColumn(), MofNCompleteColumn(),
                       TimeRemainingColumn(), console=self.console, transient=True) as prog:
             task = prog.add_task("", total=len(paths))
-            rows = score_images(self.tm, paths, self.standardize, self.args.threshold,
+            rows = score_images(self.an, paths, self.standardize, self.args.threshold,
                                 self.args.tta, on_step=lambda: prog.advance(task))
         render_rows(self.console, rows, root)
+        self.last_path = paths[-1] if len(paths) == 1 else self.last_path
         if self.args.cam:
             for p in paths:
                 stem = os.path.splitext(os.path.basename(p))[0]
@@ -328,6 +371,7 @@ SHELL_HELP = """[bold]Type or drag in[/] an image file or a folder to score it
 (a bare file name is searched for in the folders below this one).
   [cyan]ls [DIR][/]      list folders and images  [cyan]cd DIR[/] / [cyan]pwd[/]  move around
   [cyan]:model NAME[/]   switch checkpoint      [cyan]:models[/]  list checkpoints
+  [cyan]:cam[/]          heatmap of the last image (where the model looked)
   [cyan]:crop on|off[/]  brain cropping         [cyan]:tta on|off[/]  flip averaging
   [cyan]help[/]          this help              [cyan]quit[/] / [cyan]q[/]  leave"""
 
@@ -351,6 +395,7 @@ def run_shell(args, console, read):
     for attr in ("csv", "cam"):
         if getattr(args, attr):
             setattr(args, attr, os.path.abspath(getattr(args, attr)))
+    cam_dir = args.cam or os.path.abspath(os.path.join("outputs", "cams"))
     session = _Session(args, console)
     hint = device_hint(session.tm.device)
     if hint:
@@ -373,13 +418,15 @@ def run_shell(args, console, read):
             console.print(SHELL_HELP)
             continue
         try:
-            if low == ":models":
+            if low == ":cam":
+                session.cam(cam_dir)
+            elif low == ":models":
                 render_models(console, list_checkpoints(args.dir))
             elif low.startswith(":model "):
                 session.load(line.split(None, 1)[1])
             elif low.startswith(":crop "):
                 session.standardize = low.split()[1] == "on"
-                console.print(_model_line(session.name, session.tm, session.standardize))
+                session.show()
             elif low.startswith(":tta "):
                 args.tta = low.split()[1] == "on"
                 console.print(f"tta: {'on' if args.tta else 'off'}")

@@ -126,17 +126,18 @@ def test_score_images_raw_matches_predict(ckpt_dir, scans):
 
 def test_score_images_standardized_uses_crop(ckpt_dir, scans, monkeypatch):
     tm = load_trained(str(ckpt_dir / "clean.pt"), "cpu")
+    import brain_tumor.analyzer as A
     calls = []
-    real = cli.standardize_image
+    real = A.standardize_gray
 
-    def spy(path, *a, **k):
-        calls.append(path)
-        return real(path, *a, **k)
+    def spy(gray, *a, **k):
+        calls.append(gray.size)
+        return real(gray, *a, **k)
 
-    monkeypatch.setattr(cli, "standardize_image", spy)
+    monkeypatch.setattr(A, "standardize_gray", spy)
     paths = sorted(str(p) for p in scans.iterdir())
     rows = cli.score_images(tm, paths, standardize=True)
-    assert calls == paths
+    assert len(calls) == len(paths)
     assert all(r["preprocess"] in ("cropped", "fallback") for r in rows)
     assert all(0.0 <= r["tumor_prob"] <= 1.0 for r in rows)
 
@@ -398,3 +399,58 @@ def test_find_by_name_without_extension(tmp_path):
 def test_find_by_name_without_extension_ignores_non_images(tmp_path):
     (tmp_path / "notes.txt").write_text("x")
     assert cli.find_by_name("notes", str(tmp_path)) == []
+
+
+# --- trust verdicts, tumor type and :cam -----------------------------------
+
+def _vrow(verdict, prob=0.5, subtype=None):
+    return {"path": "x.png", "tumor_prob": prob, "threshold": 0.5, "preprocess": "cropped",
+            "prediction": "tumor" if prob >= 0.5 else "no_tumor", "verdict": verdict,
+            "subtype": subtype, "subtype_prob": 0.93 if subtype else None}
+
+
+def test_render_unsure_and_not_mri():
+    con = _console()
+    cli.render_rows(con, [_vrow("unsure", 0.6)])
+    assert "UNSURE" in _out(con)
+    con = _console()
+    cli.render_rows(con, [_vrow("not_mri", 0.99)])
+    assert "NOT A BRAIN MRI" in _out(con)
+
+
+def test_render_subtype():
+    con = _console()
+    cli.render_rows(con, [_vrow("tumor", 0.99, "meningioma")])
+    out = _out(con)
+    assert "meningioma" in out and "0.93" in out
+
+
+def test_render_many_counts_unsure_and_not_mri():
+    con = _console()
+    cli.render_rows(con, [_vrow("tumor", 0.9), _vrow("unsure", 0.5), _vrow("not_mri", 0.1),
+                          _vrow("no_tumor", 0.01)])
+    out = _out(con)
+    assert "1 flagged as tumor" in out and "1 no tumor" in out
+    assert "1 unsure" in out and "1 not a brain MRI" in out
+
+
+def test_scan_uses_trust_sidecar(ckpt_dir, scans):
+    import numpy as np
+    from brain_tumor import trust
+    det = trust.OODDetector(np.zeros((2, 512)), np.eye(512), 0.0)  # flag everything
+    trust.save_trust(trust.Trust(1.0, det, {}), str(ckpt_dir / "raw.pt"))
+    con = _console()
+    cli.main(["scan", str(scans / "s0.png"), "--model", "raw", "--dir", str(ckpt_dir),
+              "--device", "cpu"], console=con)
+    out = _out(con)
+    assert "NOT A BRAIN MRI" in out
+    assert "calibrated" in out
+
+
+def test_shell_cam_opens_overlay(ckpt_dir, scans, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(cli, "open_file", opened.append)
+    out = _shell(ckpt_dir, [":cam", str(scans / "s1.png"), ":cam", "q"], tmp_path)
+    assert "scan an image first" in out
+    assert len(opened) == 1 and opened[0].endswith("s1_cam.png")
+    assert os.path.exists(opened[0])

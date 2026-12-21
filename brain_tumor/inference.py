@@ -4,6 +4,7 @@ Every consumer (evaluate, predict, Grad-CAM, export, the web demo, ensembles)
 goes through this module, so the arch, resize mode and decision threshold
 stored in a checkpoint are always honoured the same way.
 """
+import os
 from dataclasses import dataclass, field
 
 import torch
@@ -14,6 +15,7 @@ from brain_tumor.model import build_model, checkpoint_arch, load_checkpoint
 
 DEFAULT_CLASS_NAMES = ["no_tumor", "tumor"]
 DEFAULT_THRESHOLD = 0.5
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp"}
 
 
 @dataclass
@@ -83,3 +85,24 @@ def predict_items(tm: TrainedModel, items, tta=False, batch_size=32):
 def apply_threshold(probs, threshold):
     """Class 1 (tumor) when P(tumor) >= threshold, else 0."""
     return [int(p >= threshold) for p in probs]
+
+
+def needs_standardize(ckpt):
+    """True when the checkpoint was trained on brain-cropped images: flagged in
+    its config, its training images came from a *_clean dataset folder, or
+    they carry the '<orig name>.png' double extension of `clean_relpath`."""
+    if ckpt.get("config", {}).get("standardized"):
+        return True
+    items = ckpt.get("train_items", [])[:50]
+    if not items:
+        return False
+    double_ext = 0
+    for path, _ in items:
+        parts = str(path).replace("\\", "/").split("/")
+        if any(p.endswith("_clean") for p in parts[:-1]):
+            return True
+        stem, ext = os.path.splitext(parts[-1])
+        if ext.lower() == ".png" and os.path.splitext(stem)[1].lower() in IMAGE_EXTS:
+            double_ext += 1
+    return double_ext == len(items)
+

@@ -38,7 +38,77 @@ python -m brain_tumor scan scans/ --csv out.csv --cam cams/   # also save a CSV 
 python -m brain_tumor models                         # list checkpoints
 ```
 
-The default model is `checkpoints/mix_clean.pt` if it exists. `--model NAME` picks another checkpoint, `--threshold` overrides its decision threshold and `--tta` averages each image with its flipped copy. Checkpoints trained on brain-cropped images are recognised automatically, and the same crop (`brain_tumor.standardize`) is then applied to every input. `--crop` or `--no-crop` overrides this. In the shell, `:model NAME`, `:models`, `:crop on|off`, `:tta on|off`, `help` and `quit` are available. Every run shows the "not a medical device" disclaimer.
+The default model is `checkpoints/mix_clean.pt` if it exists. `--model NAME` picks another checkpoint, `--threshold` overrides its decision threshold and `--tta` averages each image with its flipped copy. Checkpoints trained on brain-cropped images are recognised automatically, and the same crop (`brain_tumor.standardize`) is then applied to every input. `--crop` or `--no-crop` overrides this. In the shell, `:model NAME`, `:models`, `:cam` (opens the Grad-CAM heatmap of the last image), `:crop on|off`, `:tta on|off`, `ls`, `cd`, `help` and `quit` are available. Every run shows the "not a medical device" disclaimer. The web demo (`python -m brain_tumor.app`) uses the same pipeline (`brain_tumor/analyzer.py`).
+
+## Verdicts: calibration, "not a brain MRI" check and tumor type
+
+Each image gets one of four verdicts: **TUMOR**, **NO TUMOR**, **UNSURE** (calibrated P(tumor) between 0.2 and 0.8) or **NOT A BRAIN MRI?**. For TUMOR, the likely tumor type is also shown.
+
+- **Calibration** (`brain_tumor/trust.py`): temperature scaling fitted on the validation split. For `mix_clean.pt`, T = 1.97, so the raw scores were about twice too confident.
+- **"Not a brain MRI" check:** Mahalanobis distance of the model's 512-d penultimate features to the training images. The cut-off is the 99.5% quantile of validation distances.
+- **Storage:** calibration and the check are stored beside the checkpoint as `<name>.trust.npz`, and the checkpoint itself is not changed. To fit them:
+  ```bash
+  python -m brain_tumor.trust fit --checkpoint checkpoints/mix_clean.pt --data_dir data_mix_clean
+  ```
+  `data_mix_clean` is already cropped. Add `--crop` only for folders of raw images.
+- **Tumor type** (`brain_tumor/subtype.py`): a separate glioma / meningioma / pituitary ResNet-18 trained on the cropped figshare + SARTAJ images with the same leak-free joint split. It is saved as `checkpoints/subtype_clean.pt` and found automatically beside the main checkpoint. A 4-class model was avoided on purpose: almost all no-tumor images come from one source (Br35H), so it could learn the source.
+  ```bash
+  python -m brain_tumor.subtype --out checkpoints/subtype_clean.pt
+  ```
+
+Results (`mix_clean.pt`, held-out test split, 1,213 images):
+
+| | value |
+|---|---|
+| ECE before → after calibration | 0.011 → 0.009 |
+| marked UNSURE | 1.6% |
+| errors overall → errors among confident answers | 15 → 8 |
+| real test MRIs flagged "not a brain MRI" | 1.1% (≈0.5% expected from the cut-off) |
+
+The tumor-type model reaches 98.3% accuracy on its own held-out split of 723 images. Recall is 0.969 for glioma, 0.990 for meningioma and 0.992 for pituitary.
+
+"Not a brain MRI" check on images the model never saw (data/external/ood):
+
+| set | flagged |
+|---|---|
+| chest X-rays (hf-vision/chest-xray-pneumonia, 300) | 299 / 300 |
+| charts (training plots, 26) | 26 / 26 |
+| noise (50) | 50 / 50 |
+| small photos (CIFAR-10 test, 32 px, 300) | **230 / 300**: 23% slip through |
+
+The check is a filter, not a guarantee: tiny or blurry natural images can pass, and unusual real MRIs can be flagged.
+
+## External test: PMRAM
+
+PMRAM ([Mendeley 10.17632/m7w55sw88b](https://data.mendeley.com/datasets/m7w55sw88b)) is described as MRIs from hospitals in Bangladesh. It was taken from the Hugging Face mirror `BTX24/pmram-bangladeshi-brain-cancer-mri-dataset-raw`: 1,505 raw images, while the Mendeley page lists 1,600. Nothing was trained or tuned on it.
+```bash
+python scripts/import_pmram.py data/external/pmram_hf data/external/pmram
+python scripts/external_eval.py      # -> outputs/external_pmram/summary.json
+```
+
+**878 of the 1,505 images have a near-duplicate in our training pool, so most of the dataset is not new.** 753 of these are essentially exact copies (dHash distance ≤ 2 and correlation ≥ 0.99), always with the same label:
+- all 373 pituitary images (copies of figshare/SARTAJ)
+- 285 of 396 no-tumor images (copies of Br35H)
+- 207 of 373 glioma images
+- 11 of 363 meningioma images
+
+PMRAM is therefore at least partly repackaged public data. The remaining 627 images (352 meningioma, 166 glioma, 109 no tumor; no pituitary) have no near-duplicate in our pool. They may still come from other public sets, and duplicates that were edited (rotated, re-cropped) would not be caught. Treat this as a *weak* external test.
+
+On those 627 images:
+
+| | `mix_clean` (cropped) | `mix_raw_joint` (raw) |
+|---|---|---|
+| accuracy | 0.987 | 0.974 |
+| sensitivity | 0.985 (510/518; 95% CI 0.970–0.992) | 0.969 (502/518) |
+| specificity | 1.000 (109/109; 95% CI 0.966–1.000) | 1.000 (109/109) |
+| ROC AUC | 0.9995 | 0.9999 |
+
+Further results for `mix_clean`:
+- **Verdicts:** 500 TUMOR, 108 NO TUMOR, 17 UNSURE and 2 NOT A BRAIN MRI. The 608 confident verdicts were 99.8% correct.
+- **Calibration:** it did *not* transfer. ECE got slightly worse on PMRAM (0.016 → 0.025).
+- **Tumor type:** 97.1% accuracy on the 518 tumors (glioma recall 0.92: 13 called meningioma; meningioma recall 0.99).
+
+Only 109 no-tumor images could be tested, so the specificity interval is wide.
 
 ## Usage
 

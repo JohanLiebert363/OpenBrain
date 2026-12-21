@@ -295,3 +295,37 @@ def test_map_splits_raises_on_label_mismatch():
                  "status": "ok", "label": "0"}]
     with pytest.raises(ValueError):
         S.map_splits({"train": [("tumor/a/x.jpg", 1)]}, manifest, "C:/clean")
+
+
+def test_standardize_gray_matches_file_version(tmp_path):
+    from brain_tumor.data import load_grayscale
+    p = tmp_path / "x.png"
+    a = np.zeros((90, 120), np.uint8)
+    a[20:70, 30:100] = 150
+    Image.fromarray(a, "L").save(p)
+    img1, info1 = S.standardize_image(str(p))
+    img2, info2 = S.standardize_gray(load_grayscale(str(p)))
+    assert np.array_equal(np.asarray(img1), np.asarray(img2))
+    assert info1["status"] == info2["status"] == "ok"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_fast_square_opening_equals_scipy(seed):
+    from scipy import ndimage as ndi
+    rng = np.random.default_rng(seed)
+    m = ndi.gaussian_filter(rng.random((97, 131)), 3) > 0.5
+    m[0, :] = True  # touch the border
+    for r in (1, 3, 7):
+        ref = ndi.binary_opening(m, structure=np.ones((2 * r + 1, 2 * r + 1)))
+        assert np.array_equal(S._square_opening(m, r), ref)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_fast_disk_dilation_equals_scipy(seed):
+    from scipy import ndimage as ndi
+    rng = np.random.default_rng(seed)
+    m = ndi.gaussian_filter(rng.random((90, 120)), 4) > 0.55
+    for d in (1, 4, 11):
+        yy, xx = np.ogrid[-d:d + 1, -d:d + 1]
+        ref = ndi.binary_dilation(m, structure=(yy ** 2 + xx ** 2) <= d * d)
+        assert np.array_equal(S._disk_dilation(m, d), ref)

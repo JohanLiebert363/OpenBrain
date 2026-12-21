@@ -68,6 +68,23 @@ def _border(a, frac=0.02):
                            a[:, :k].ravel(), a[:, -k:].ravel()])
 
 
+def _square_opening(m, r):
+    """binary_opening with a (2r+1)^2 square, as two 1-D passes per step
+    (identical result, much faster for large r)."""
+    k = 2 * r + 1
+    row, col = np.ones((1, k), bool), np.ones((k, 1), bool)
+    e = ndi.binary_erosion(ndi.binary_erosion(m, structure=row), structure=col)
+    return ndi.binary_dilation(ndi.binary_dilation(e, structure=row), structure=col)
+
+
+def _disk_dilation(m, d):
+    """binary_dilation with the disk x^2 + y^2 <= d^2: pixels within
+    Euclidean distance d of the mask (identical result, much faster)."""
+    if not m.any():
+        return m.copy()
+    return ndi.distance_transform_edt(~m) <= d
+
+
 def brain_mask(gray):
     """Boolean head mask for a 2-D uint8 array, or (None, info) on failure.
 
@@ -85,7 +102,7 @@ def brain_mask(gray):
     info["threshold"] = t
     m = diff > t
     r = max(1, int(round(min(h, w) * 0.01)))
-    m = ndi.binary_opening(m, structure=np.ones((2 * r + 1, 2 * r + 1)))
+    m = _square_opening(m, r)
     lab, n = ndi.label(m)
     if n == 0:
         info["reason"] = "no foreground region after opening"
@@ -108,8 +125,7 @@ def brain_mask(gray):
         core = core | np.isin(rlab, np.flatnonzero(rsz >= max(4, 0.0005 * h * w)))
     core = ndi.binary_fill_holes(core)
     d = max(1, int(round(max(h, w) * 0.02)))
-    yy, xx = np.ogrid[-d:d + 1, -d:d + 1]
-    grown = ndi.binary_dilation(core, structure=(yy ** 2 + xx ** 2) <= d * d)
+    grown = _disk_dilation(core, d)
     # In the safety band around the head keep only pixels that still differ
     # from the background (faint edges, peripheral lesions); background-like
     # pixels there would otherwise leave a halo of the original background.
@@ -150,7 +166,11 @@ def standardize_image(path, size=OUT_SIZE):
     Raises on unreadable files; falls back to the whole image (status
     "fallback") when the head cannot be segmented.
     """
-    gray = load_grayscale(path)
+    return standardize_gray(load_grayscale(path), size)
+
+
+def standardize_gray(gray, size=OUT_SIZE):
+    """`standardize_image` for an already loaded grayscale ("L") PIL image."""
     a = np.asarray(gray)
     mask, info = brain_mask(a)
     info["orig_width"], info["orig_height"] = gray.size
