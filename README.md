@@ -212,7 +212,8 @@ python -m brain_tumor.predict --checkpoint checkpoints/best.pt --input scans/ --
 Folders are searched recursively, in sorted order. Hidden files are ignored and unreadable files are skipped with a warning. It prints P(tumor) and the predicted class for each image. `--out_csv` also writes `path, tumor_prob, prediction, threshold, disclaimer`. Options: `--threshold` (default: the checkpoint's), `--tta` and `--batch_size` (default 32).
 
 ## Reading the metrics
-<img width="400" height="400" alt="image" src="https://github.com/user-attachments/assets/438c086e-06b6-49fa-ae11-82700604df19" />
+<img width="400" height="400" alt="image" src="https://github.com/user-attachments/assets/ae283b34-03dc-4f87-a680-63fb57315f8b" />
+
 
 The confusion matrix has true classes as rows and predicted classes as columns, ordered `no_tumor`, `tumor`:
 
