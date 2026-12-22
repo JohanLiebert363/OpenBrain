@@ -53,6 +53,8 @@ main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); g
 .button { display: inline-block; border: 0; background: var(--lightbox); color: var(--ink); padding: 10px 20px; font-weight: 650; }
 .button:hover { background: #fff; }
 
+/* The hidden attribute must win over display: grid/flex set by a class. */
+[hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
 .open { font: inherit; cursor: pointer; background: var(--ink); color: #fff; padding: 8px 16px; border: 0; border-radius: 3px; font-weight: 650; }
