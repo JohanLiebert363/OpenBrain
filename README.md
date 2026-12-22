@@ -4,6 +4,8 @@ Fine-tunes a pretrained ResNet (18, 34 or 50) to classify brain MRI slices as tu
 
 > **Disclaimer: this is not a medical device and is not for diagnosis.**
 > It is a research and education project. Do not use its output for any clinical or health decision.
+<img width="200" height="200" alt="image" src="https://github.com/user-attachments/assets/ab321cbc-b679-463c-ae65-7b4d3fae8d69" /> <img width="800" height="300" alt="image" src="https://github.com/user-attachments/assets/fb08abe7-e0f2-4039-8caf-c232836186ea" />
+
 
 ## Setup
 
